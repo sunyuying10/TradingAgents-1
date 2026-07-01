@@ -128,8 +128,8 @@ DEFAULT_CONFIG = _apply_env_overrides({
     "data_vendors": {
         "core_stock_apis": "yfinance",       # Options: alpha_vantage, yfinance
         "technical_indicators": "yfinance",  # Options: alpha_vantage, yfinance
-        "fundamental_data": "simfin",      # Options: alpha_vantage, yfinance, simfin
-        "news_data": "finnhub",             # Options: alpha_vantage, yfinance, finnhub
+        "fundamental_data": "simfin,yfinance",      # Options: alpha_vantage, yfinance, simfin (simfin lacks get_fundamentals -> yfinance fallback)
+        "news_data": "finnhub,yfinance",             # Options: alpha_vantage, yfinance, finnhub (yfinance fallback on transient finnhub timeouts)
         "macro_data": "fred",                # Options: fred (needs FRED_API_KEY)
         "prediction_markets": "polymarket",  # Options: polymarket (keyless)
     },

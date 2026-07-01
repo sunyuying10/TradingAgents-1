@@ -67,6 +67,24 @@ class LocalCompatibleChatOpenAI(NormalizedChatOpenAI):
             kwargs.setdefault("tool_choice", None)
         return super().with_structured_output(schema, method=method, **kwargs)
 
+    def _get_request_payload(self, input_, *, stop=None, **kwargs):
+        """Drop ``parallel_tool_calls`` before it leaves the client.
+
+        langchain sets ``parallel_tool_calls=False`` whenever it forces a
+        single tool call (notably ``with_structured_output`` via
+        function-calling). Many OpenAI-compatible relays that proxy to a
+        non-OpenAI backend — e.g. a litellm gateway in front of Bedrock —
+        mistranslate this parameter and reject the request with a
+        misleading ``missing field 'type'`` schema error. The parameter is
+        an optimisation hint, not load-bearing: with it removed the server
+        applies its own default and structured/tool calls work normally, so
+        stripping it here fixes those endpoints without changing behaviour
+        on relays that do support it.
+        """
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        payload.pop("parallel_tool_calls", None)
+        return payload
+
 
 def _input_to_messages(input_: Any) -> list:
     """Normalise a langchain LLM input to a list of message objects.

@@ -15,6 +15,12 @@ def _setup():
 
 def _filter_and_format(df: pd.DataFrame, ticker: str, curr_date: str, freq: str, label: str, description: str) -> str:
     """Filter a SimFin DataFrame by ticker and publish date, return formatted string."""
+    # SimFin's load_balance/load_income/load_cashflow default to
+    # index=['Ticker', 'Report Date'], so those arrive as index levels rather
+    # than columns. The filtering below addresses them as columns, so flatten
+    # the index first when they are not already columns (KeyError: 'Report Date').
+    if not {"Ticker", "Report Date"}.issubset(df.columns):
+        df = df.reset_index()
     df["Report Date"] = pd.to_datetime(df["Report Date"], utc=True).dt.normalize()
     df["Publish Date"] = pd.to_datetime(df["Publish Date"], utc=True).dt.normalize()
     curr_date_dt = pd.to_datetime(curr_date, utc=True).normalize()
