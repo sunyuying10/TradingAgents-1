@@ -1,8 +1,19 @@
 """SimFin data provider for fundamental financial statements."""
 
 import os
+import threading
 
 import pandas as pd
+
+# SimFin drives global module state (set_api_key / set_data_dir) plus a shared
+# on-disk cache. The fundamentals analyst issues balance/cashflow/income as
+# parallel tool calls, so concurrent loads race — most visibly on a cold cache,
+# where simultaneous downloads write the same data dir and a reader sees a
+# half-written frame (surfacing later as ``KeyError: 'Report Date'``). Serialize
+# the setup+load section so only one SimFin load touches the global state and
+# cache at a time; it's I/O-bound and cache-warm loads are fast, so the lock
+# costs little.
+_SIMFIN_LOCK = threading.Lock()
 
 
 def _setup():
@@ -11,6 +22,13 @@ def _setup():
     sf.set_api_key(os.environ.get("SIMFIN_API_KEY", ""))
     sf.set_data_dir("/tmp/simfin_data/")
     return sf
+
+
+def _load(loader: str, freq: str) -> pd.DataFrame:
+    """Run a SimFin ``load_*`` under the global lock (thread-safe cold-cache loads)."""
+    with _SIMFIN_LOCK:
+        sf = _setup()
+        return getattr(sf, loader)(variant=freq, market="us")
 
 
 def _filter_and_format(df: pd.DataFrame, ticker: str, curr_date: str, freq: str, label: str, description: str) -> str:
@@ -44,7 +62,7 @@ def _filter_and_format(df: pd.DataFrame, ticker: str, curr_date: str, freq: str,
 
 def get_balance_sheet(ticker: str, freq: str, curr_date: str) -> str:
     """Retrieve balance sheet from SimFin."""
-    df = _setup().load_balance(variant=freq, market="us")
+    df = _load("load_balance", freq)
     return _filter_and_format(
         df, ticker, curr_date, freq, "balance sheet",
         "This includes metadata like reporting dates and currency, share details, and a breakdown of assets, "
@@ -56,7 +74,7 @@ def get_balance_sheet(ticker: str, freq: str, curr_date: str) -> str:
 
 def get_cashflow(ticker: str, freq: str, curr_date: str) -> str:
     """Retrieve cash flow statement from SimFin."""
-    df = _setup().load_cashflow(variant=freq, market="us")
+    df = _load("load_cashflow", freq)
     return _filter_and_format(
         df, ticker, curr_date, freq, "cash flow statement",
         "Operating activities show cash generated from core business operations. Investing activities cover asset "
@@ -67,7 +85,7 @@ def get_cashflow(ticker: str, freq: str, curr_date: str) -> str:
 
 def get_income_statement(ticker: str, freq: str, curr_date: str) -> str:
     """Retrieve income statement from SimFin."""
-    df = _setup().load_income(variant=freq, market="us")
+    df = _load("load_income", freq)
     return _filter_and_format(
         df, ticker, curr_date, freq, "income statement",
         "Starting with Revenue, it shows Cost of Revenue and resulting Gross Profit. Operating Expenses are detailed, "

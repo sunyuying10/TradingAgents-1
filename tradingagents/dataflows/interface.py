@@ -119,6 +119,13 @@ VENDOR_METHODS = {
     "get_fundamentals": {
         "alpha_vantage": get_alpha_vantage_fundamentals,
         "yfinance": get_yfinance_fundamentals,
+        # SimFin ships only the three financial statements, not a fundamentals
+        # overview. Without an entry here, the common ``fundamental_data:
+        # "simfin"`` config (no fallback) makes get_fundamentals raise a fatal
+        # "vendor not available" ValueError and aborts the whole run. Delegate
+        # to yfinance so simfin-configured setups still get an overview — the
+        # same source the "simfin,yfinance" fallback chain would resolve to.
+        "simfin": get_yfinance_fundamentals,
     },
     "get_balance_sheet": {
         "alpha_vantage": get_alpha_vantage_balance_sheet,

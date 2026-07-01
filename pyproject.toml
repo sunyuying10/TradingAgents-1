@@ -47,6 +47,11 @@ dev = [
 bedrock = [
     "langchain-aws>=1.5.0",
 ]
+# Streamlit web UI (ui/app.py). Optional so the core install stays lean:
+# pip install "tradingagents[ui]"  then  streamlit run ui/app.py
+ui = [
+    "streamlit>=1.40",
+]
 
 [project.scripts]
 tradingagents = "cli.main:app"
