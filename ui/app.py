@@ -20,6 +20,7 @@ interface is never a mix of English and Chinese.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 
 import streamlit as st
 
@@ -87,6 +88,20 @@ TR = {
         "debate_rounds": "Debate rounds",
         "risk_rounds": "Risk-discussion rounds",
         "run": "▶️ Run analysis",
+        "validate": "🔍 Validate tickers",
+        "validate_before": "Validate tickers before running",
+        "validating": "Validating tickers…",
+        "res_input": "Input",
+        "res_resolved": "Resolved",
+        "res_name": "Company",
+        "res_status": "Status",
+        "res_ok": "✅ valid",
+        "res_fixed": "✅ auto-suffixed",
+        "res_bad": "❌ not found",
+        "autofix_note": "Auto-corrected to a valid symbol: {fixes}",
+        "invalid_stop": "Some tickers weren't found on Yahoo (likely typos) — fix "
+                        "them per the table and run again. A-shares usually just "
+                        "need a suffix: Shanghai `.SS` / Shenzhen `.SZ`.",
         "need_ticker": "Please enter at least one ticker.",
         "batch_note": "Analyzing **{n}** ticker(s) as of **{date}** via `{provider}` / "
                       "`{model}`. They run one at a time — this can take several "
@@ -156,6 +171,19 @@ TR = {
         "debate_rounds": "多空辩论轮数",
         "risk_rounds": "风险辩论轮数",
         "run": "▶️ 开始分析",
+        "validate": "🔍 校验代码",
+        "validate_before": "运行前先校验代码",
+        "validating": "正在校验代码…",
+        "res_input": "输入",
+        "res_resolved": "解析为",
+        "res_name": "公司",
+        "res_status": "状态",
+        "res_ok": "✅ 有效",
+        "res_fixed": "✅ 已自动补后缀",
+        "res_bad": "❌ 未找到",
+        "autofix_note": "已自动修正为有效代码:{fixes}",
+        "invalid_stop": "有代码在 Yahoo 上未找到(很可能是敲错了)—— 请对照下表修正后"
+                        "重跑。A 股通常只是缺后缀:上海 `.SS` / 深圳 `.SZ`。",
         "need_ticker": "请至少输入一个证券代码。",
         "batch_note": "将分析 **{n}** 只标的(日期 **{date}**),使用 `{provider}` / "
                       "`{model}`。逐个依次运行 —— 每只可能需要几分钟。",
@@ -224,6 +252,63 @@ def _parse_tickers(raw: str) -> list[str]:
             seen.add(sym)
             out.append(sym)
     return out
+
+
+@st.cache_data(show_spinner=False, ttl=3600)
+def _resolve_ticker(sym: str) -> dict:
+    """Validate a ticker against Yahoo, auto-fixing bare A-share codes.
+
+    Returns ``{ok, resolved, name, note}``. A ticker is valid when Yahoo returns
+    a live price for it. A bare 6-digit code (a common A-share mistake — no
+    exchange suffix) is retried as ``.SS`` / ``.SZ`` and, if one resolves, that
+    corrected symbol is returned with ``note="fixed"``. Anything else is a miss
+    (likely a typo) with ``ok=False``. Cached so re-validation is instant.
+    """
+    import yfinance as yf
+
+    def _check(s: str):
+        try:
+            last = getattr(yf.Ticker(s).fast_info, "last_price", None)
+            if last is None or not (float(last) > 0):
+                return None
+            name = ""
+            try:
+                name = yf.Ticker(s).info.get("shortName") or ""
+            except Exception:  # noqa: BLE001 — name is best-effort
+                pass
+            return {"symbol": s, "name": name}
+        except Exception:  # noqa: BLE001 — any failure = not a tradeable symbol
+            return None
+
+    hit = _check(sym)
+    if hit:
+        return {"ok": True, "resolved": sym, "name": hit["name"], "note": ""}
+
+    # Bare 6-digit code → most likely a missing exchange suffix. Try the more
+    # likely one first by the standard board-prefix rule, but verify with data.
+    if re.fullmatch(r"\d{6}", sym):
+        order = [".SS", ".SZ"] if sym[0] in "69" else [".SZ", ".SS"]
+        for suf in order:
+            hit = _check(sym + suf)
+            if hit:
+                return {"ok": True, "resolved": sym + suf, "name": hit["name"], "note": "fixed"}
+
+    return {"ok": False, "resolved": None, "name": "", "note": "missing"}
+
+
+def _resolve_all(tickers: list[str]) -> list[dict]:
+    return [{"input": s, **_resolve_ticker(s)} for s in tickers]
+
+
+def _render_resolution(resolutions: list[dict], t: dict) -> None:
+    status_txt = {"": t["res_ok"], "fixed": t["res_fixed"], "missing": t["res_bad"]}
+    rows = [{
+        t["res_input"]: r["input"],
+        t["res_resolved"]: r["resolved"] or "—",
+        t["res_name"]: r["name"] or "",
+        t["res_status"]: status_txt[r["note"] if r["ok"] else "missing"],
+    } for r in resolutions]
+    st.table(rows)
 
 
 def _build_config(overrides: dict) -> dict:
@@ -397,13 +482,40 @@ def main() -> None:
             debate_rounds = 1
             risk_rounds = 1
 
+        validate_first = st.checkbox(t["validate_before"], value=True)
         run = st.button(t["run"], type="primary", use_container_width=True)
+        validate_btn = st.button(t["validate"], use_container_width=True)
+
+    # Standalone validation: resolve + show the table without running anything.
+    if validate_btn:
+        tickers = _parse_tickers(tickers_raw)
+        if not tickers:
+            st.error(t["need_ticker"])
+            st.stop()
+        with st.spinner(t["validating"]):
+            resolutions = _resolve_all(tickers)
+        _render_resolution(resolutions, t)
+        st.stop()
 
     if run:
         tickers = _parse_tickers(tickers_raw)
         if not tickers:
             st.error(t["need_ticker"])
             st.stop()
+
+        # Catch typos before spending minutes per ticker. Bare A-share codes are
+        # auto-suffixed; genuine misses stop the run so the user can fix them.
+        if validate_first:
+            with st.spinner(t["validating"]):
+                resolutions = _resolve_all(tickers)
+            if any(not r["ok"] for r in resolutions):
+                _render_resolution(resolutions, t)
+                st.error(t["invalid_stop"])
+                st.stop()
+            fixes = [f'{r["input"]} → {r["resolved"]}' for r in resolutions if r["note"] == "fixed"]
+            tickers = [r["resolved"] for r in resolutions]
+            if fixes:
+                st.info(t["autofix_note"].format(fixes=", ".join(fixes)))
 
         overrides = {
             "llm_provider": provider,
