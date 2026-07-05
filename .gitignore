@@ -458,4 +458,3 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
-scripts/sync-upstream.log
