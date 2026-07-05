@@ -81,6 +81,9 @@ TR = {
         "quick_model": "Quick-think model",
         "backend_url": "Backend URL",
         "depth_header": "Depth",
+        "fast_mode": "⚡ Fast mode (1 round)",
+        "fast_mode_help": "Force debate & risk rounds to 1 for a quick scan — much "
+                          "faster per ticker, less deliberation. Overrides the sliders.",
         "debate_rounds": "Debate rounds",
         "risk_rounds": "Risk-discussion rounds",
         "run": "▶️ Run analysis",
@@ -147,6 +150,9 @@ TR = {
         "quick_model": "快速思考模型",
         "backend_url": "后端地址",
         "depth_header": "分析深度",
+        "fast_mode": "⚡ 快速模式(1 轮)",
+        "fast_mode_help": "把多空/风险辩论都强制设为 1 轮,快速扫描 —— 每只快很多,"
+                          "但推敲更少。会覆盖下面的滑块。",
         "debate_rounds": "多空辩论轮数",
         "risk_rounds": "风险辩论轮数",
         "run": "▶️ 开始分析",
@@ -379,8 +385,17 @@ def main() -> None:
 
         st.divider()
         st.subheader(t["depth_header"])
-        debate_rounds = st.slider(t["debate_rounds"], 1, 5, int(DEFAULT_CONFIG["max_debate_rounds"]))
-        risk_rounds = st.slider(t["risk_rounds"], 1, 5, int(DEFAULT_CONFIG["max_risk_discuss_rounds"]))
+        fast = st.checkbox(t["fast_mode"], value=False, help=t["fast_mode_help"])
+        debate_rounds = st.slider(
+            t["debate_rounds"], 1, 5, int(DEFAULT_CONFIG["max_debate_rounds"]), disabled=fast
+        )
+        risk_rounds = st.slider(
+            t["risk_rounds"], 1, 5, int(DEFAULT_CONFIG["max_risk_discuss_rounds"]), disabled=fast
+        )
+        # Fast mode wins over the sliders: 1 round each for a quick batch scan.
+        if fast:
+            debate_rounds = 1
+            risk_rounds = 1
 
         run = st.button(t["run"], type="primary", use_container_width=True)
 
