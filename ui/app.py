@@ -78,8 +78,6 @@ TR = {
         "tickers_help": "Type a ticker and press Enter to add it to the list, or pick "
                         "from the dropdown. e.g. NVDA, 600519.SS, 0700.HK, BTC-USD. "
                         "Chinese A-shares need a suffix: Shanghai .SS / Shenzhen .SZ.",
-        "tickers_hint": "💡 Type + Enter to add each ticker. A-shares need a suffix: "
-                        "Shanghai `.SS` / Shenzhen `.SZ` (e.g. `600522.SS`).",
         "date": "Analysis date",
         "language": "Language / 语言",
         "language_help": "Language of the interface and the analyst reports. "
@@ -163,8 +161,6 @@ TR = {
         "tickers_help": "输入一个代码按回车即可加入列表,或从下拉里选,例如 NVDA、"
                         "600519.SS、0700.HK、BTC-USD。A 股需带交易所后缀:"
                         "上海 .SS / 深圳 .SZ。",
-        "tickers_hint": "💡 输入代码 + 回车逐个添加。A 股需带后缀:上海 `.SS` / 深圳 "
-                        "`.SZ`(如 `600522.SS`)。",
         "date": "分析日期",
         "language": "Language / 语言",
         "language_help": "界面和分析报告的语言。内部智能体辩论保持英文以保证推理质量。",
@@ -473,7 +469,6 @@ def main() -> None:
             accept_new_options=True,
             help=t["tickers_help"],
         )
-        st.caption(t["tickers_hint"])
         trade_date = st.date_input(t["date"], value=_dt.date.today())
 
         st.divider()
