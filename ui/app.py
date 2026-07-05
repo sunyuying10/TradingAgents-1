@@ -44,6 +44,14 @@ STAGE_ORDER: list[tuple[str, str]] = [
 # Tabs show every report except the final decision (rendered on its own below).
 REPORT_STAGES = STAGE_ORDER[:-1]
 
+# Dropdown suggestions for the tickers list. Users can still type any symbol
+# (accept_new_options), so this is just a convenience shortlist across markets.
+TICKER_SUGGESTIONS = [
+    "NVDA", "AAPL", "MSFT", "TSLA",          # US
+    "600519.SS", "600522.SS", "000001.SZ",   # A-shares (Shanghai / Shenzhen)
+    "0700.HK", "7203.T", "BTC-USD",          # HK / Tokyo / crypto
+]
+
 # Trader/PM action → (emoji, Streamlit color) for the decision banner + summary.
 _ACTION_STYLE = {
     "BUY": ("🟢", "normal"),
@@ -67,10 +75,10 @@ TR = {
                    "models, API keys) comes from your `.env`; override per-run below.",
         "run_settings": "Run settings",
         "tickers": "Tickers",
-        "tickers_help": "One per line or comma-separated. e.g. NVDA, 600519.SS, "
-                        "0700.HK, BTC-USD. Chinese A-shares need a suffix: "
-                        "Shanghai .SS / Shenzhen .SZ.",
-        "tickers_hint": "💡 One per line or comma-separated. A-shares need a suffix: "
+        "tickers_help": "Type a ticker and press Enter to add it to the list, or pick "
+                        "from the dropdown. e.g. NVDA, 600519.SS, 0700.HK, BTC-USD. "
+                        "Chinese A-shares need a suffix: Shanghai .SS / Shenzhen .SZ.",
+        "tickers_hint": "💡 Type + Enter to add each ticker. A-shares need a suffix: "
                         "Shanghai `.SS` / Shenzhen `.SZ` (e.g. `600522.SS`).",
         "date": "Analysis date",
         "language": "Language / 语言",
@@ -152,9 +160,10 @@ TR = {
                    "`.env`;下方可按次覆盖。",
         "run_settings": "运行设置",
         "tickers": "证券代码(可多个)",
-        "tickers_help": "每行一个或用逗号分隔,例如 NVDA、600519.SS、0700.HK、"
-                        "BTC-USD。A 股需带交易所后缀:上海 .SS / 深圳 .SZ。",
-        "tickers_hint": "💡 每行一个或逗号分隔。A 股需带后缀:上海 `.SS` / 深圳 "
+        "tickers_help": "输入一个代码按回车即可加入列表,或从下拉里选,例如 NVDA、"
+                        "600519.SS、0700.HK、BTC-USD。A 股需带交易所后缀:"
+                        "上海 .SS / 深圳 .SZ。",
+        "tickers_hint": "💡 输入代码 + 回车逐个添加。A 股需带后缀:上海 `.SS` / 深圳 "
                         "`.SZ`(如 `600522.SS`)。",
         "date": "分析日期",
         "language": "Language / 语言",
@@ -457,7 +466,13 @@ def main() -> None:
 
     with st.sidebar:
         st.header(t["run_settings"])
-        tickers_raw = st.text_area(t["tickers"], value="NVDA", height=100, help=t["tickers_help"])
+        tickers_selected = st.multiselect(
+            t["tickers"],
+            options=TICKER_SUGGESTIONS,
+            default=["NVDA"],
+            accept_new_options=True,
+            help=t["tickers_help"],
+        )
         st.caption(t["tickers_hint"])
         trade_date = st.date_input(t["date"], value=_dt.date.today())
 
@@ -488,7 +503,7 @@ def main() -> None:
 
     # Standalone validation: resolve + show the table without running anything.
     if validate_btn:
-        tickers = _parse_tickers(tickers_raw)
+        tickers = _parse_tickers(" ".join(tickers_selected))
         if not tickers:
             st.error(t["need_ticker"])
             st.stop()
@@ -498,7 +513,7 @@ def main() -> None:
         st.stop()
 
     if run:
-        tickers = _parse_tickers(tickers_raw)
+        tickers = _parse_tickers(" ".join(tickers_selected))
         if not tickers:
             st.error(t["need_ticker"])
             st.stop()
