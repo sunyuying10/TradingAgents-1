@@ -454,6 +454,7 @@ def main() -> None:
         options=list(TR.keys()),
         horizontal=True,
         help=TR["English"]["language_help"],
+        key="lang",
     )
     t = TR[lang]
 
@@ -462,37 +463,43 @@ def main() -> None:
 
     with st.sidebar:
         st.header(t["run_settings"])
+        # Every input carries a stable, language-independent key. Without it,
+        # Streamlit identifies a widget by its (label, position); switching
+        # language changes the labels, so it would treat them as new widgets and
+        # reset their values — wiping the entered tickers. The fixed key makes
+        # the value persist across the language switch.
         tickers_selected = st.multiselect(
             t["tickers"],
             options=TICKER_SUGGESTIONS,
             default=["NVDA"],
             accept_new_options=True,
             help=t["tickers_help"],
+            key="tickers",
         )
-        trade_date = st.date_input(t["date"], value=_dt.date.today())
+        trade_date = st.date_input(t["date"], value=_dt.date.today(), key="trade_date")
 
         st.divider()
         st.subheader(t["model_header"])
-        provider = st.text_input(t["provider"], value=str(DEFAULT_CONFIG["llm_provider"]))
-        deep_model = st.text_input(t["deep_model"], value=str(DEFAULT_CONFIG["deep_think_llm"]))
-        quick_model = st.text_input(t["quick_model"], value=str(DEFAULT_CONFIG["quick_think_llm"]))
-        backend_url = st.text_input(t["backend_url"], value=str(DEFAULT_CONFIG.get("backend_url") or ""))
+        provider = st.text_input(t["provider"], value=str(DEFAULT_CONFIG["llm_provider"]), key="provider")
+        deep_model = st.text_input(t["deep_model"], value=str(DEFAULT_CONFIG["deep_think_llm"]), key="deep_model")
+        quick_model = st.text_input(t["quick_model"], value=str(DEFAULT_CONFIG["quick_think_llm"]), key="quick_model")
+        backend_url = st.text_input(t["backend_url"], value=str(DEFAULT_CONFIG.get("backend_url") or ""), key="backend_url")
 
         st.divider()
         st.subheader(t["depth_header"])
-        fast = st.checkbox(t["fast_mode"], value=False, help=t["fast_mode_help"])
+        fast = st.checkbox(t["fast_mode"], value=False, help=t["fast_mode_help"], key="fast_mode")
         debate_rounds = st.slider(
-            t["debate_rounds"], 1, 5, int(DEFAULT_CONFIG["max_debate_rounds"]), disabled=fast
+            t["debate_rounds"], 1, 5, int(DEFAULT_CONFIG["max_debate_rounds"]), disabled=fast, key="debate_rounds"
         )
         risk_rounds = st.slider(
-            t["risk_rounds"], 1, 5, int(DEFAULT_CONFIG["max_risk_discuss_rounds"]), disabled=fast
+            t["risk_rounds"], 1, 5, int(DEFAULT_CONFIG["max_risk_discuss_rounds"]), disabled=fast, key="risk_rounds"
         )
         # Fast mode wins over the sliders: 1 round each for a quick batch scan.
         if fast:
             debate_rounds = 1
             risk_rounds = 1
 
-        validate_first = st.checkbox(t["validate_before"], value=True)
+        validate_first = st.checkbox(t["validate_before"], value=True, key="validate_first")
         run = st.button(t["run"], type="primary", use_container_width=True)
         validate_btn = st.button(t["validate"], use_container_width=True)
 
