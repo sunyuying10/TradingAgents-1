@@ -103,6 +103,7 @@ TR = {
         "res_status": "Status",
         "res_ok": "✅ valid",
         "res_fixed": "✅ auto-suffixed",
+        "res_unverified": "⚠️ unverified (network)",
         "res_bad": "❌ not found",
         "autofix_note": "Auto-corrected to a valid symbol: {fixes}",
         "invalid_stop": "Some tickers weren't found on Yahoo (likely typos) — fix "
@@ -185,6 +186,7 @@ TR = {
         "res_status": "状态",
         "res_ok": "✅ 有效",
         "res_fixed": "✅ 已自动补后缀",
+        "res_unverified": "⚠️ 未校验(网络)",
         "res_bad": "❌ 未找到",
         "autofix_note": "已自动修正为有效代码:{fixes}",
         "invalid_stop": "有代码在 Yahoo 上未找到(很可能是敲错了)—— 请对照下表修正后"
@@ -259,33 +261,40 @@ def _parse_tickers(raw: str) -> list[str]:
     return out
 
 
-@st.cache_data(show_spinner=False, ttl=3600)
+def _yahoo_check(s: str):
+    """Return {name} if Yahoo has a live price for ``s``, else None.
+
+    None is ambiguous — it means either "no such symbol" OR "couldn't reach
+    Yahoo". Callers disambiguate with a canary (see _resolve_ticker). Not cached:
+    caching a transient network failure would wrongly flag valid tickers as
+    missing for the whole TTL.
+    """
+    import yfinance as yf
+    try:
+        last = getattr(yf.Ticker(s).fast_info, "last_price", None)
+        if last is None or not (float(last) > 0):
+            return None
+        name = ""
+        try:
+            name = yf.Ticker(s).info.get("shortName") or ""
+        except Exception:  # noqa: BLE001 — name is best-effort
+            pass
+        return {"name": name}
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def _resolve_ticker(sym: str) -> dict:
     """Validate a ticker against Yahoo, auto-fixing bare A-share codes.
 
-    Returns ``{ok, resolved, name, note}``. A ticker is valid when Yahoo returns
-    a live price for it. A bare 6-digit code (a common A-share mistake — no
-    exchange suffix) is retried as ``.SS`` / ``.SZ`` and, if one resolves, that
-    corrected symbol is returned with ``note="fixed"``. Anything else is a miss
-    (likely a typo) with ``ok=False``. Cached so re-validation is instant.
+    Returns ``{ok, resolved, name, note}``:
+    - valid symbol → ``ok, note=""``
+    - bare 6-digit A-share code resolved by adding ``.SS``/``.SZ`` → ``note="fixed"``
+    - couldn't resolve AND a known-good canary also fails (Yahoo unreachable) →
+      ``ok=True, note="unverified"`` so a network blip never blocks a real ticker
+    - couldn't resolve while the canary works (genuine typo) → ``ok=False``
     """
-    import yfinance as yf
-
-    def _check(s: str):
-        try:
-            last = getattr(yf.Ticker(s).fast_info, "last_price", None)
-            if last is None or not (float(last) > 0):
-                return None
-            name = ""
-            try:
-                name = yf.Ticker(s).info.get("shortName") or ""
-            except Exception:  # noqa: BLE001 — name is best-effort
-                pass
-            return {"symbol": s, "name": name}
-        except Exception:  # noqa: BLE001 — any failure = not a tradeable symbol
-            return None
-
-    hit = _check(sym)
+    hit = _yahoo_check(sym)
     if hit:
         return {"ok": True, "resolved": sym, "name": hit["name"], "note": ""}
 
@@ -294,9 +303,14 @@ def _resolve_ticker(sym: str) -> dict:
     if re.fullmatch(r"\d{6}", sym):
         order = [".SS", ".SZ"] if sym[0] in "69" else [".SZ", ".SS"]
         for suf in order:
-            hit = _check(sym + suf)
+            hit = _yahoo_check(sym + suf)
             if hit:
                 return {"ok": True, "resolved": sym + suf, "name": hit["name"], "note": "fixed"}
+
+    # Fail-open: if even a canary that always exists can't be fetched, this is a
+    # network/proxy problem, not a bad ticker — let it through unverified.
+    if _yahoo_check("AAPL") is None:
+        return {"ok": True, "resolved": sym, "name": "", "note": "unverified"}
 
     return {"ok": False, "resolved": None, "name": "", "note": "missing"}
 
@@ -306,7 +320,10 @@ def _resolve_all(tickers: list[str]) -> list[dict]:
 
 
 def _render_resolution(resolutions: list[dict], t: dict) -> None:
-    status_txt = {"": t["res_ok"], "fixed": t["res_fixed"], "missing": t["res_bad"]}
+    status_txt = {
+        "": t["res_ok"], "fixed": t["res_fixed"],
+        "unverified": t["res_unverified"], "missing": t["res_bad"],
+    }
     rows = [{
         t["res_input"]: r["input"],
         t["res_resolved"]: r["resolved"] or "—",
