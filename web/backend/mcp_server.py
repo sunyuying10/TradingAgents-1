@@ -141,24 +141,38 @@ def _fmt_consensus(c: dict) -> str:
         lines.append(f"止损中位 ${st_['median']}（{st_['lo']}–{st_['hi']}）")
     if c.get("agreement", 0) < 0.6:
         lines.append("⚠️ 分歧较大,信号不稳,建议以中位区间和逻辑为准而非单一评级。")
+    # Concrete order ladder from the consensus (modal signal + median target/stop).
+    plan = c.get("plan")
+    if plan and plan.get("orders"):
+        res = {"ticker": c["ticker"], "signal": c.get("modal_signal"), "plan": plan}
+        body = _fmt_plan(res).split("\n")
+        # Drop the first line (ticker/signal header, already shown above).
+        lines.append("— 挂单方案 —")
+        lines.extend(body[1:])
     return "\n".join(lines)
 
 
 @mcp.tool()
-def analyze_consensus(ticker: str, n: int = 5, date: str | None = None) -> str:
+def analyze_consensus(ticker: str, n: int = 5, cost: float | None = None,
+                      shares: float | None = None, budget: float | None = None,
+                      date: str | None = None) -> str:
     """Run the analysis N times (default 5, max 9) for ONE ticker and report the
-    CONSENSUS — vote split + median target/stop band — instead of one noisy draw.
+    CONSENSUS — vote split + median target/stop + a position-aware order ladder —
+    instead of one noisy draw.
 
     A single run is one stochastic sample; the signal can flip Overweight↔Hold
     between runs at the same price. Use this when the user wants a stable read or
-    distrusts a single result. Draws run in parallel, so wall-clock ≈ one run
-    (~5-10 min). Returns a run_id; poll analysis_status(run_id) for the vote split.
+    distrusts a single result. Pass cost/shares (their holding) so the consensus
+    also returns concrete order prices. Draws run in parallel, so wall-clock ≈ one
+    run (~5-10 min). Returns a run_id; poll analysis_status(run_id).
     """
     d = date or _today()
-    rid = az.start_consensus(ticker, d, int(n),
-                             AnalyzeRequest(positions=[Position(ticker=ticker)], date=d))
+    rid = az.start_consensus(
+        ticker, d, int(n),
+        AnalyzeRequest(positions=[Position(ticker=ticker, cost=cost, shares=shares, budget=budget)], date=d),
+        cost=cost, shares=shares, budget=budget)
     return (f"已启动 {ticker} 的 *{n} 次共识分析*(run_id: `{rid}`),约 5-10 分钟。\n"
-            f"用 analysis_status('{rid}') 看投票分布(N Hold / M Overweight …)。")
+            f"用 analysis_status('{rid}') 看投票分布 + 挂单方案。")
 
 
 @mcp.tool()

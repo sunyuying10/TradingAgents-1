@@ -56,6 +56,54 @@ export default function Consensus({ t, c }: { t: Dict; c: ConsensusResult }) {
         </div>
       </div>
 
+      {c.plan && (c.plan.orders.length > 0 || c.plan.notes.length > 0) && (
+        <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
+          <div className="flex items-center gap-2 text-sm font-semibold mb-2">
+            📌 {t.planHeader}
+            {c.plan.pnl && (
+              <span className={c.plan.pnl.pct >= 0 ? "text-emerald-600" : "text-rose-600"}>
+                {t.pnl} {c.plan.pnl.pct > 0 ? "+" : ""}{c.plan.pnl.pct}%
+              </span>
+            )}
+          </div>
+          {c.plan.orders.length > 0 && (
+            <table className="w-full text-sm mb-2">
+              <thead>
+                <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
+                  <th className="py-1 pr-3">{t.cAction}</th>
+                  <th className="py-1 px-3">{t.cPrice}</th>
+                  <th className="py-1 px-3">{t.cShares}</th>
+                  <th className="py-1 pl-3">{t.cNote}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {c.plan.orders.map((o, i) => (
+                  <tr key={i} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="py-1.5 pr-3 font-medium">{t.order[o.type] ?? o.type}</td>
+                    <td className="py-1.5 px-3 tabular-nums">
+                      {(o.type === "buy_breakout" || o.type === "sell_break") ? ">" : ""}${o.price}
+                    </td>
+                    <td className="py-1.5 px-3 tabular-nums">{o.shares != null ? o.shares : t.perBudget}</td>
+                    <td className="py-1.5 pl-3 text-slate-500">{t.orderNote[o.note] ?? o.note}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <ul className="space-y-0.5 text-sm text-slate-600 dark:text-slate-300">
+            {c.plan.notes.map((n, i) => {
+              let text: string;
+              if (n.type === "blended") text = t.blended(n.blended!, n.upside);
+              else if (n.type === "entry") text = t.entry(n.shares!, n.invested!, n.avg!, n.upside);
+              else if (n.type === "realized") text = t.realized(n.value!);
+              else if (n.type === "keep") text = t.keep(n.shares!, n.pct!);
+              else text = t.note[n.type] ?? n.type;
+              return <li key={i}>• {text}</li>;
+            })}
+          </ul>
+        </div>
+      )}
+
       <div
         className={`mt-4 text-sm px-3 py-2 rounded-lg ${
           lowAgreement

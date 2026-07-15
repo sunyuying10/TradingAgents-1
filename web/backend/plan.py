@@ -169,7 +169,8 @@ def _orders(action: str, price: float, cost, shares, target, stop, trim_pct: flo
     return orders, notes
 
 
-def build_plan(signal: str, ticker: str, cost, shares, final_state: dict, budget=None, price=None) -> dict:
+def build_plan(signal: str, ticker: str, cost, shares, final_state: dict, budget=None,
+               price=None, target=None, stop=None) -> dict:
     """Assemble the full structured action plan for one ticker.
 
     ``budget`` (optional): cash to deploy for a no-position bullish entry, so the
@@ -177,6 +178,9 @@ def build_plan(signal: str, ticker: str, cost, shares, final_state: dict, budget
     ``price`` (optional): a manual current-price override (e.g. pasted from the
     broker's real-time quote). When given it is used verbatim; otherwise the
     delayed yfinance price is fetched.
+    ``target``/``stop`` (optional): explicit levels that override the ones parsed
+    from ``final_state`` text — used by consensus mode to feed the MEDIAN target/
+    stop across N draws instead of one draw's numbers.
     """
     action_raw = (signal or "").strip().upper()
     if action_raw in ("BUY", "OVERWEIGHT"):
@@ -188,8 +192,10 @@ def build_plan(signal: str, ticker: str, cost, shares, final_state: dict, budget
 
     text = "\n".join(str(final_state.get(k, "")) for k in
                      ("final_trade_decision", "trader_investment_plan", "investment_plan"))
-    target = _num_after(text, ["Price Target", "目标价格", "目标价"])
-    stop = _num_after(text, ["Stop Loss", "止损"])
+    if target is None:
+        target = _num_after(text, ["Price Target", "目标价格", "目标价"])
+    if stop is None:
+        stop = _num_after(text, ["Stop Loss", "止损"])
 
     lot = _lot_size(ticker)
     # Manual override (e.g. broker real-time) wins; else the delayed yfinance price.

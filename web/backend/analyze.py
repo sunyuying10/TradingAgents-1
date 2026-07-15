@@ -356,11 +356,14 @@ def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
     }
 
 
-def start_consensus(ticker: str, date: str, n: int, req: AnalyzeRequest) -> str:
+def start_consensus(ticker: str, date: str, n: int, req: AnalyzeRequest,
+                    cost=None, shares=None, budget=None, price=None) -> str:
     """Kick off N independent analysis draws for one ticker; return a run id.
 
     Poll get_run(rid): state has kind="consensus", progress={n, done}, and a
-    `consensus` result dict once done.
+    `consensus` result dict once done. The consensus carries a `plan` built from
+    the modal signal + MEDIAN target/stop, sized to the holding (cost/shares/
+    budget), so the owner gets concrete order prices — not just a vote split.
     """
     ticker = (ticker or "").strip().upper()
     n = max(1, min(int(n), 9))  # cap to keep cost bounded
@@ -376,13 +379,14 @@ def start_consensus(ticker: str, date: str, n: int, req: AnalyzeRequest) -> str:
     def job() -> None:
         try:
             config = _build_config(req)
-            price = plan_mod.live_price(ticker)   # one shared price for all draws
+            # User override wins; else one shared live price for all draws + the plan.
+            px = price if price is not None else plan_mod.live_price(ticker)
             cancel = state["_cancel"]
             draws: list[dict] = []
             lock = threading.Lock()
             workers = min(n, _MAX_PARALLEL)
             with ThreadPoolExecutor(max_workers=workers) as ex:
-                futs = [ex.submit(_analyze_draw, ticker, date, config, cancel, price)
+                futs = [ex.submit(_analyze_draw, ticker, date, config, cancel, px)
                         for _ in range(n)]
                 for f in as_completed(futs):
                     try:
@@ -393,7 +397,15 @@ def start_consensus(ticker: str, date: str, n: int, req: AnalyzeRequest) -> str:
                         draws.append({"signal": None, "error": str(e)})
                     with lock:
                         state["progress"]["done"] = len(draws)
-            state["consensus"] = _aggregate_consensus(ticker, draws, price)
+            c = _aggregate_consensus(ticker, draws, px)
+            # Concrete, position-aware order ladder from the modal signal + median
+            # target/stop — so consensus answers "buy how much, at what price".
+            if c["n"] and c.get("modal_signal") not in (None, "N/A"):
+                c["plan"] = plan_mod.build_plan(
+                    c["modal_signal"], ticker, cost, shares, {}, budget=budget, price=px,
+                    target=(c["target"] or {}).get("median"),
+                    stop=(c["stop"] or {}).get("median"))
+            state["consensus"] = c
         except Exception as exc:  # noqa: BLE001
             state["error"] = str(exc)
         finally:
