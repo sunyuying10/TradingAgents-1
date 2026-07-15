@@ -29,7 +29,12 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${PATH}"
 
 mkdir -p "$(dirname "$LOG")"
 log()    { echo "[$(date '+%Y-%m-%d %H:%M:%S')] $*" >>"$LOG"; }
-notify() { /usr/bin/osascript -e "display notification \"$1\" with title \"Insight Console · 上游同步\"" >/dev/null 2>&1 || true; }
+# Notify the owner via the NVCortex Slack bot; fall back to a macOS banner.
+notify() {
+  "${REPO_DIR}/.venv/bin/python" "${REPO_DIR}/scripts/notify_owner.py" "$1" >>"$LOG" 2>&1 \
+    || /usr/bin/osascript -e "display notification \"$1\" with title \"Insight Console · 上游同步\"" >/dev/null 2>&1 \
+    || true
+}
 
 cd "$REPO_DIR" || { echo "cannot cd to $REPO_DIR"; exit 1; }
 log "=== sync-upstream start ==="

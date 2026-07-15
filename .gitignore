@@ -464,3 +464,7 @@ web/frontend/node_modules/
 web/frontend/dist/
 web/**/__pycache__/
 web/backend/__pycache__/
+
+# project scripts dir is tracked (override the template [Ss]cripts rule)
+!/scripts/
+/scripts/*.log
