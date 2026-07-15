@@ -168,6 +168,10 @@ export const T = {
     realized: (v: number) => `Realized P/L on this trim ≈ $${v.toLocaleString()}`,
     keep: (k: number, pct: number) => `Keep ${k} shares (~${pct}%) as a watch position.`,
     stopNote: "breach this line → stop adding / reduce and re-review.",
+    staleWarn: (frozen: number, live: number) => {
+      const d = ((live - frozen) / frozen) * 100;
+      return `This result was computed at $${frozen}; price is now $${live} (${d > 0 ? "+" : ""}${d.toFixed(1)}%) — re-run for a current plan.`;
+    },
     disclaimer: "⚠️ Research only, not investment advice. Prices are live quotes — verify before acting.",
   },
   zh: {
@@ -313,6 +317,10 @@ export const T = {
     realized: (v: number) => `本次减仓兑现盈亏约 $${v.toLocaleString()}`,
     keep: (k: number, pct: number) => `保留 ${k} 股(约 ${pct}%)作为观察仓。`,
     stopNote: "跌破此线 → 停止加仓 / 减仓并重新复核。",
+    staleWarn: (frozen: number, live: number) => {
+      const d = ((live - frozen) / frozen) * 100;
+      return `此结果基于 $${frozen}(分析时);现价 $${live},已偏离 ${d > 0 ? "+" : ""}${d.toFixed(1)}% → 建议重跑。`;
+    },
     disclaimer: "⚠️ 研究参考,非投资建议。价格为实时报价,操作前请自行核对。",
   },
 };

@@ -43,6 +43,7 @@ export interface Plan {
   signal: string;
   action: "bullish" | "bearish" | "neutral";
   price: number | null;
+  live_price?: number | null;   // current price on a history load, for staleness check
   cost: number | null;
   shares: number | null;
   pnl: { abs: number; pct: number } | null;

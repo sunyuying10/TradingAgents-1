@@ -33,6 +33,12 @@ function ActionPlan({ t, plan, topBorder = true }: { t: Dict; plan: Plan; topBor
           </span>
         )}
       </div>
+      {plan.live_price != null && plan.price != null &&
+        Math.abs((plan.live_price - plan.price) / plan.price) >= 0.015 && (
+        <div className="mb-3 text-sm px-3 py-2 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300">
+          ⚠️ {t.staleWarn(plan.price, plan.live_price)}
+        </div>
+      )}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
         <Metric label={t.live} value={plan.price != null ? `$${plan.price}` : "—"} />
         <Metric label={t.yourCost} value={plan.cost != null ? `$${plan.cost.toFixed(2)}` : "—"} />

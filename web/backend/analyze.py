@@ -406,7 +406,14 @@ def load_run_result(run: str, cost=None, shares=None, budget=None) -> dict:
         price = snap.get("price")  # frozen run-time price; None on pre-fix runs → live fallback
     m = _DIR_RE.match(run)
     ticker = m.group(1) if m else run
-    return _result_from_dir(d, ticker, cost, shares, budget, price=price)
+    res = _result_from_dir(d, ticker, cost, shares, budget, price=price)
+    # Attach the current live price so the UI can flag a stale history load (frozen
+    # plan price vs. where the market is now) and nudge a re-run — without touching
+    # the frozen numbers or re-running the analysis.
+    plan = res.get("plan")
+    if isinstance(plan, dict) and plan.get("price") is not None:
+        plan["live_price"] = plan_mod.live_price(ticker)
+    return res
 
 
 def recent_history(limit: int = 3) -> list[dict]:
