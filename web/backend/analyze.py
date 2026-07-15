@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import re
+import statistics
 import threading
 import uuid
-from concurrent.futures import ThreadPoolExecutor
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from tradingagents.default_config import DEFAULT_CONFIG
@@ -294,6 +296,112 @@ def cancel_run(rid: str) -> bool:
         return False
     st["_cancel"].set()
     return True
+
+
+# --- Consensus mode: sample the analysis N times and report the distribution --
+# A single multi-agent run is one stochastic draw — same inputs, minutes apart,
+# can flip Overweight↔Hold. Running the whole pipeline N times and aggregating
+# turns that noise into a readable distribution (vote split + median target/stop
+# band) so the decision rests on the consensus, not one lucky/unlucky draw.
+
+def _analyze_draw(ticker: str, date: str, config: dict, cancel, price) -> dict:
+    """One independent analysis draw → {signal, target, stop}. No report writes;
+    consensus cares about the distribution, not archiving N copies."""
+    asset_type = _asset_type(ticker)
+    ta = TradingAgentsGraph(debug=False, config=config)
+    with _MEM_LOCK:
+        try:
+            ta._resolve_pending_entries(ticker)
+        except Exception:  # noqa: BLE001
+            pass
+        past_context = ta.memory_log.get_past_context(ticker)
+    ic = ta.resolve_instrument_context(ticker, asset_type)
+    ic = _with_live_price(ic, ticker, price, source="fetched")
+    init_state = ta.propagator.create_initial_state(
+        ticker, date, asset_type=asset_type, past_context=past_context, instrument_context=ic)
+    args = ta.propagator.get_graph_args()
+    final_state: dict = {}
+    for chunk in ta.graph.stream(init_state, **args):
+        if cancel.is_set():
+            raise _Cancelled()
+        final_state.update(chunk)
+    signal = ta.process_signal(final_state.get("final_trade_decision", ""))
+    plan = plan_mod.build_plan(signal, ticker, None, None, final_state, price=price)
+    return {"signal": signal, "target": plan.get("target"), "stop": plan.get("stop")}
+
+
+def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
+    """Fold N draws into a vote split + median/lo/hi bands for target and stop."""
+    sigs = [d["signal"] for d in draws if d.get("signal")]
+    votes = Counter(sigs)
+    modal, modal_ct = (votes.most_common(1)[0] if votes else ("N/A", 0))
+
+    def band(key: str):
+        xs = sorted(d[key] for d in draws if d.get(key) is not None)
+        if not xs:
+            return None
+        return {"median": round(statistics.median(xs), 2),
+                "lo": round(min(xs), 2), "hi": round(max(xs), 2), "n": len(xs)}
+
+    return {
+        "ticker": ticker,
+        "n": len(sigs),
+        "price": price,
+        "votes": dict(votes),
+        "modal_signal": modal,
+        "agreement": round(modal_ct / len(sigs), 2) if sigs else 0.0,
+        "target": band("target"),
+        "stop": band("stop"),
+        "signals": sigs,  # per-draw, in completion order
+    }
+
+
+def start_consensus(ticker: str, date: str, n: int, req: AnalyzeRequest) -> str:
+    """Kick off N independent analysis draws for one ticker; return a run id.
+
+    Poll get_run(rid): state has kind="consensus", progress={n, done}, and a
+    `consensus` result dict once done.
+    """
+    ticker = (ticker or "").strip().upper()
+    n = max(1, min(int(n), 9))  # cap to keep cost bounded
+    rid = uuid.uuid4().hex[:12]
+    state: dict = {
+        "status": "running", "kind": "consensus",
+        "progress": {"n": n, "done": 0, "ticker": ticker},
+        "consensus": None, "error": None, "done": False,
+        "_cancel": threading.Event(),
+    }
+    _RUNS[rid] = state
+
+    def job() -> None:
+        try:
+            config = _build_config(req)
+            price = plan_mod.live_price(ticker)   # one shared price for all draws
+            cancel = state["_cancel"]
+            draws: list[dict] = []
+            lock = threading.Lock()
+            workers = min(n, _MAX_PARALLEL)
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                futs = [ex.submit(_analyze_draw, ticker, date, config, cancel, price)
+                        for _ in range(n)]
+                for f in as_completed(futs):
+                    try:
+                        draws.append(f.result())
+                    except _Cancelled:
+                        pass
+                    except Exception as e:  # noqa: BLE001 — a failed draw shouldn't sink the run
+                        draws.append({"signal": None, "error": str(e)})
+                    with lock:
+                        state["progress"]["done"] = len(draws)
+            state["consensus"] = _aggregate_consensus(ticker, draws, price)
+        except Exception as exc:  # noqa: BLE001
+            state["error"] = str(exc)
+        finally:
+            state["done"] = True
+            state["status"] = "done"
+
+    threading.Thread(target=job, daemon=True).start()
+    return rid
 
 
 # --- Load previously-saved reports from disk (no re-run) ---------------------

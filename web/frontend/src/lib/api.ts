@@ -33,6 +33,17 @@ export async function startAnalyze(body: unknown): Promise<string> {
   return j.run_id;
 }
 
+/** Start a consensus run: N independent draws for the first ticker in `body`. */
+export async function startConsensus(body: unknown, n: number): Promise<string> {
+  const r = await fetch(`/api/consensus?n=${n}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const j = await r.json();
+  return j.run_id;
+}
+
 /** Poll a run's current progress + results-so-far. */
 export async function getRun(rid: string): Promise<RunState> {
   const r = await fetch(`/api/runs/${rid}`);

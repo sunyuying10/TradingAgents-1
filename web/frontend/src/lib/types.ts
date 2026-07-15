@@ -81,11 +81,39 @@ export interface TickerResult {
   error?: string;
 }
 
-// Snapshot returned by GET /api/runs/{id} (polling).
+// Consensus mode: N independent draws folded into a distribution.
+export interface ConsensusBand {
+  median: number;
+  lo: number;
+  hi: number;
+  n: number;
+}
+export interface ConsensusResult {
+  ticker: string;
+  n: number;
+  price: number | null;
+  votes: Record<string, number>;
+  modal_signal: string;
+  agreement: number;
+  target: ConsensusBand | null;
+  stop: ConsensusBand | null;
+  signals: string[];
+}
+
+// Snapshot returned by GET /api/runs/{id} (polling). `kind`/`consensus` are set
+// only for consensus runs; `progress` carries either per-ticker stages (normal)
+// or {done} (consensus).
 export interface RunState {
   status: string;
-  progress: { n: number; tickers: Record<string, { stages: string[]; status: string }> };
+  kind?: string;
+  progress: {
+    n: number;
+    tickers?: Record<string, { stages: string[]; status: string }>;
+    done?: number;
+    ticker?: string;
+  };
   results: TickerResult[];
+  consensus?: ConsensusResult | null;
   autofix: { from: string; to: string }[] | null;
   invalid: Resolution[] | null;
   error: string | null;

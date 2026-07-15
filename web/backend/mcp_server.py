@@ -123,12 +123,58 @@ def analyze_portfolio(positions: list[dict], date: str | None = None) -> str:
             f"用 analysis_status('{rid}') 查看进度;哪只先完成先出结论。")
 
 
+def _fmt_consensus(c: dict) -> str:
+    """Vote split + median/range bands for a consensus run."""
+    if not c or not c.get("n"):
+        return "共识无有效结果(所有抽样都失败了)。"
+    total = c["n"]
+    lines = [f"*{c['ticker']}* — {total} 次共识"]
+    if c.get("price") is not None:
+        lines.append(f"现价 ${c['price']}")
+    vs = sorted(c.get("votes", {}).items(), key=lambda kv: -kv[1])
+    lines.append("投票:" + " · ".join(f"{k} {v}/{total}" for k, v in vs))
+    lines.append(f"主流:*{c.get('modal_signal')}*（{int(c.get('agreement', 0) * 100)}% 一致）")
+    tg, st_ = c.get("target"), c.get("stop")
+    if tg:
+        lines.append(f"目标中位 ${tg['median']}（{tg['lo']}–{tg['hi']}）")
+    if st_:
+        lines.append(f"止损中位 ${st_['median']}（{st_['lo']}–{st_['hi']}）")
+    if c.get("agreement", 0) < 0.6:
+        lines.append("⚠️ 分歧较大,信号不稳,建议以中位区间和逻辑为准而非单一评级。")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+def analyze_consensus(ticker: str, n: int = 5, date: str | None = None) -> str:
+    """Run the analysis N times (default 5, max 9) for ONE ticker and report the
+    CONSENSUS — vote split + median target/stop band — instead of one noisy draw.
+
+    A single run is one stochastic sample; the signal can flip Overweight↔Hold
+    between runs at the same price. Use this when the user wants a stable read or
+    distrusts a single result. Draws run in parallel, so wall-clock ≈ one run
+    (~5-10 min). Returns a run_id; poll analysis_status(run_id) for the vote split.
+    """
+    d = date or _today()
+    rid = az.start_consensus(ticker, d, int(n),
+                             AnalyzeRequest(positions=[Position(ticker=ticker)], date=d))
+    return (f"已启动 {ticker} 的 *{n} 次共识分析*(run_id: `{rid}`),约 5-10 分钟。\n"
+            f"用 analysis_status('{rid}') 看投票分布(N Hold / M Overweight …)。")
+
+
 @mcp.tool()
 def analysis_status(run_id: str) -> str:
-    """Check a running analysis: per-ticker progress + any finished plans."""
+    """Check a running analysis: per-ticker progress + any finished plans (or, for a
+    consensus run, the vote split once done)."""
     st = az.get_run(run_id)
     if st is None:
         return f"未找到 run_id `{run_id}`(可能进程已重启)。可用 latest_analysis 读已存报告。"
+    if st.get("kind") == "consensus":
+        prog = st["progress"]
+        if not st["done"]:
+            return f"共识进行中:{prog['done']}/{prog['n']} 次完成…"
+        if st.get("error"):
+            return f"共识失败:{st['error']}"
+        return _fmt_consensus(st.get("consensus"))
     prog = st["progress"]
     tks = prog["tickers"]
     done = sum(1 for v in tks.values() if v["status"] in ("done", "error"))

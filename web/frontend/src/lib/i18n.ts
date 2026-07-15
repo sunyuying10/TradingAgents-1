@@ -173,6 +173,18 @@ export const T = {
       return `This result was computed at $${frozen}; price is now $${live} (${d > 0 ? "+" : ""}${d.toFixed(1)}%) — re-run for a current plan.`;
     },
     disclaimer: "⚠️ Research only, not investment advice. Prices are live quotes — verify before acting.",
+    consBtn: (n: number) => `🎯 Consensus ×${n}`,
+    consN: "Consensus draws",
+    consRunning: (done: number, n: number) => `Consensus… ${done}/${n} draws done`,
+    consTitle: (n: number) => `${n}-run consensus`,
+    consModal: "Majority",
+    consAgree: "agree",
+    consTarget: "Target (median)",
+    consStop: "Stop (median)",
+    consRange: "range",
+    consDivergent: "High disagreement — the signal is unstable; trust the median band and the reasoning over any single rating.",
+    consStable: "Signals largely agree across runs.",
+    consNoResult: "No valid draws (all failed).",
   },
   zh: {
     title: "Insight Console",
@@ -322,6 +334,18 @@ export const T = {
       return `此结果基于 $${frozen}(分析时);现价 $${live},已偏离 ${d > 0 ? "+" : ""}${d.toFixed(1)}% → 建议重跑。`;
     },
     disclaimer: "⚠️ 研究参考,非投资建议。价格为实时报价,操作前请自行核对。",
+    consBtn: (n: number) => `🎯 共识 ×${n}`,
+    consN: "共识次数",
+    consRunning: (done: number, n: number) => `共识中… ${done}/${n} 次完成`,
+    consTitle: (n: number) => `${n} 次共识`,
+    consModal: "主流信号",
+    consAgree: "一致",
+    consTarget: "目标(中位)",
+    consStop: "止损(中位)",
+    consRange: "区间",
+    consDivergent: "分歧较大 —— 单轮信号不稳,请以中位区间和推理逻辑为准,别信单个评级。",
+    consStable: "多轮信号基本一致。",
+    consNoResult: "无有效抽样(全部失败)。",
   },
 };
 

@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { T, type Lang } from "./lib/i18n";
-import type { AppConfig, HistoryItem, PortfolioRow, TickerResult } from "./lib/types";
-import { cancelRun, getConfig, getHistory, getRun, loadLatestResults, loadRunResult, startAnalyze } from "./lib/api";
+import type { AppConfig, ConsensusResult, HistoryItem, PortfolioRow, TickerResult } from "./lib/types";
+import { cancelRun, getConfig, getHistory, getRun, loadLatestResults, loadRunResult, startAnalyze, startConsensus } from "./lib/api";
 import { signalStyle } from "./components/ui";
 import Sidebar, { type Settings } from "./components/Sidebar";
 import Portfolio from "./components/Portfolio";
 import Ready from "./components/Ready";
 import Progress, { type RunProgress } from "./components/Progress";
 import Results from "./components/Results";
+import Consensus from "./components/Consensus";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -41,6 +42,9 @@ export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busyLatest, setBusyLatest] = useState(false);
+  const [consensus, setConsensus] = useState<ConsensusResult | null>(null);
+  const [consProg, setConsProg] = useState<{ done: number; n: number } | null>(null);
+  const [consN, setConsN] = useState(5);
 
   const t = T[lang];
 
@@ -128,6 +132,7 @@ export default function App() {
     }
     setBanner(null);
     setResults([]);
+    setConsensus(null);
     setRunning(true);
     setProgress({ n: positions.length, tickers: {} });
     stoppedRef.current = false;
@@ -154,7 +159,7 @@ export default function App() {
       for (;;) {
         if (stoppedRef.current) break;
         const st = await getRun(rid);
-        if (st.progress) setProgress(st.progress);
+        if (st.progress) setProgress({ n: st.progress.n, tickers: st.progress.tickers ?? {} });
         setResults(st.results);
         if (st.autofix) setBanner({ kind: "info", text: t.autofix(st.autofix) });
         if (st.invalid) {
@@ -172,6 +177,62 @@ export default function App() {
       setRunning(false);
       setProgress(null);
       refreshHistory();
+    }
+  }
+
+  // Consensus: N independent draws for the FIRST ticker, aggregated into a vote
+  // split + median band. Tames the run-to-run signal flip-flop.
+  async function runConsensus() {
+    const first = rows.find((r) => r.ticker.trim());
+    if (!first) {
+      setBanner({ kind: "error", text: t.needTicker });
+      return;
+    }
+    setBanner(null);
+    setResults([]);
+    setConsensus(null);
+    setRunning(true);
+    setConsProg({ done: 0, n: consN });
+    stoppedRef.current = false;
+
+    const body = {
+      positions: [{
+        ticker: first.ticker.trim().toUpperCase(),
+        cost: first.cost, shares: first.shares, budget: first.budget, price: first.price,
+      }],
+      date: settings.date,
+      provider: settings.provider,
+      deep_model: settings.deepModel,
+      quick_model: settings.quickModel,
+      backend_url: settings.backendUrl,
+      fast: settings.fast,
+      debate_rounds: settings.debateRounds,
+      risk_rounds: settings.riskRounds,
+      language: lang === "zh" ? "简体中文" : "English",
+      validate_tickers: settings.validateBefore,
+    };
+
+    const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    try {
+      const rid = await startConsensus(body, consN);
+      runIdRef.current = rid;
+      for (;;) {
+        if (stoppedRef.current) break;
+        const st = await getRun(rid);
+        if (st.progress) setConsProg({ done: st.progress.done ?? 0, n: st.progress.n });
+        if (st.error) setBanner({ kind: "error", text: st.error });
+        if (st.done) {
+          if (st.consensus) setConsensus(st.consensus);
+          break;
+        }
+        await sleep(2000);
+      }
+    } catch (e) {
+      setBanner({ kind: "error", text: String(e) });
+    } finally {
+      runIdRef.current = null;
+      setRunning(false);
+      setConsProg(null);
     }
   }
 
@@ -228,6 +289,27 @@ export default function App() {
               )}
               {running ? t.running : t.run}
             </button>
+            {!running && (
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={runConsensus}
+                  title={t.consN}
+                  className="rounded-xl border border-brand/40 text-brand hover:bg-brand/5 font-semibold px-5 py-3 flex items-center gap-2 dark:hover:bg-brand/10"
+                >
+                  {t.consBtn(consN)}
+                </button>
+                <select
+                  value={consN}
+                  onChange={(e) => setConsN(Number(e.target.value))}
+                  className="rounded-lg border border-slate-300 bg-white px-2 py-3 text-sm dark:border-slate-700 dark:bg-slate-900"
+                  title={t.consN}
+                >
+                  {[3, 5, 7, 9].map((k) => (
+                    <option key={k} value={k}>×{k}</option>
+                  ))}
+                </select>
+              </div>
+            )}
             {running && (
               <button
                 onClick={stop}
@@ -313,9 +395,21 @@ export default function App() {
             </div>
           )}
 
-          {progress && <Progress t={t} p={progress} />}
+          {consProg && (
+            <div className="flex items-center gap-3 text-sm font-medium">
+              <span className="h-4 w-4 rounded-full border-2 border-brand border-t-transparent animate-spin" />
+              🎯 {t.consRunning(consProg.done, consProg.n)}
+            </div>
+          )}
+          {progress && !consProg && <Progress t={t} p={progress} />}
 
-          {results.length > 0 ? <Results t={t} results={results} /> : !running && <Ready t={t} />}
+          {consensus && <Consensus t={t} c={consensus} />}
+
+          {results.length > 0 ? (
+            <Results t={t} results={results} />
+          ) : (
+            !running && !consensus && <Ready t={t} />
+          )}
         </div>
       </main>
     </div>

@@ -24,7 +24,15 @@ from fastapi.staticfiles import StaticFiles
 import tradingagents  # noqa: F401
 from tradingagents.default_config import DEFAULT_CONFIG
 
-from .analyze import cancel_run, get_run, load_disk_results, load_run_result, recent_history, start_run
+from .analyze import (
+    cancel_run,
+    get_run,
+    load_disk_results,
+    load_run_result,
+    recent_history,
+    start_consensus,
+    start_run,
+)
 from .mcp_server import mcp as _mcp
 from .plan import live_price
 from .resolve import resolve_all
@@ -160,6 +168,17 @@ def price(ticker: str) -> dict:
 def analyze(req: AnalyzeRequest) -> dict:
     """Start an analysis job; returns its run id. Poll /api/runs/{id} for progress."""
     return {"run_id": start_run(req)}
+
+
+@app.post("/api/consensus")
+def consensus(req: AnalyzeRequest, n: int = 5) -> dict:
+    """Start a consensus run: N independent analysis draws for the FIRST ticker,
+    aggregated into a vote split + median target/stop. Poll /api/runs/{id}; when
+    done the state carries a `consensus` object. Tames single-run signal noise."""
+    tickers = [p.ticker for p in req.positions if (p.ticker or "").strip()]
+    if not tickers:
+        raise HTTPException(status_code=400, detail="no ticker provided")
+    return {"run_id": start_consensus(tickers[0], req.date, n, req)}
 
 
 @app.get("/api/runs/{rid}")
