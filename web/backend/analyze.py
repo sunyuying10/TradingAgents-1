@@ -291,12 +291,21 @@ _FILE_MAP = {
 }
 
 
-def _write_position(report_dir, cost, shares, budget) -> None:
-    """Snapshot the holdings used for a run, so history reflects what was analyzed."""
-    if not report_dir:
+def _write_position(report_path, cost, shares, budget) -> None:
+    """Snapshot the holdings used for a run, so history reflects what was analyzed.
+
+    ``report_path`` may be the run DIRECTORY or the ``complete_report.md`` file
+    inside it — ``save_reports`` returns the latter, so normalise a file path to
+    its parent directory (writing ``.../complete_report.md/position.json`` would
+    raise NotADirectoryError and silently lose the snapshot — the original bug).
+    """
+    if not report_path:
         return
+    d = Path(report_path)
+    if not d.is_dir():
+        d = d.parent
     try:
-        (Path(report_dir) / "position.json").write_text(
+        (d / "position.json").write_text(
             json.dumps({"cost": cost, "shares": shares, "budget": budget}), encoding="utf-8")
     except Exception:  # noqa: BLE001 — best-effort
         pass
