@@ -25,9 +25,13 @@ def _qty(orders, otype):
 class TestAShareLots:
     def test_single_lot_underweight_is_binary(self):
         orders, notes = _orders("bearish", 30.76, 28.87, 100, None, 27.0, 0.55, 100)
-        assert orders == []  # no partial trim of a single lot
+        # A single lot can't be partially trimmed — it's a binary hold-or-clear.
+        # Still emit ONE concrete clear price: sell the whole lot into strength.
+        assert _qty(orders, "sell_all") == [100]
+        assert all(o["type"] == "sell_all" for o in orders)
+        assert orders[0]["price"] == 31.07  # 30.76 * 1.01, sell into strength
         types = {n["type"] for n in notes}
-        assert "single_lot_binary" in types and "a_lot" in types
+        assert "sell_all_binary" in types and "a_lot" in types
 
     def test_multi_lot_sell_rounds_to_lots(self):
         orders, _ = _orders("bearish", 30.76, 28.87, 300, None, 27.0, 0.55, 100)
