@@ -458,3 +458,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- insight-console web ---
+web/frontend/node_modules/
+web/frontend/dist/
+web/**/__pycache__/
+web/backend/__pycache__/

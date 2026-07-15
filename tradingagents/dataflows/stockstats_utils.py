@@ -21,22 +21,35 @@ MAX_OHLCV_STALE_DAYS = 10
 
 
 def yf_retry(func, max_retries=3, base_delay=2.0):
-    """Execute a yfinance call with exponential backoff on rate limits.
+    """Execute a yfinance call with exponential backoff on transient failures.
 
-    yfinance raises YFRateLimitError on HTTP 429 responses but does not
-    retry them internally. This wrapper adds retry logic specifically
-    for rate limits. Other exceptions propagate immediately.
+    yfinance raises YFRateLimitError on HTTP 429, but when Yahoo soft-throttles
+    (the common case) it logs "possibly delisted" and returns an EMPTY frame
+    instead of raising. We retry on BOTH the exception and an empty result, so a
+    transient block recovers on its own. A genuinely invalid symbol still returns
+    empty after the retries, which the caller turns into a NoMarketDataError.
+    Other exceptions propagate immediately.
     """
+    result = None
     for attempt in range(max_retries + 1):
         try:
-            return func()
+            result = func()
         except YFRateLimitError:
-            if attempt < max_retries:
-                delay = base_delay * (2 ** attempt)
-                logger.warning(f"Yahoo Finance rate limited, retrying in {delay:.0f}s (attempt {attempt + 1}/{max_retries})")
-                time.sleep(delay)
-            else:
+            if attempt >= max_retries:
                 raise
+            delay = base_delay * (2 ** attempt)
+            logger.warning(f"Yahoo Finance rate limited, retrying in {delay:.0f}s (attempt {attempt + 1}/{max_retries})")
+            time.sleep(delay)
+            continue
+        # An empty frame usually means a soft throttle/block, not a real miss —
+        # retry with backoff before giving up.
+        if getattr(result, "empty", False) and attempt < max_retries:
+            delay = base_delay * (2 ** attempt)
+            logger.warning(f"Yahoo Finance returned no data, retrying in {delay:.0f}s (attempt {attempt + 1}/{max_retries})")
+            time.sleep(delay)
+            continue
+        return result
+    return result
 
 
 def _ensure_date_column(data: pd.DataFrame) -> pd.DataFrame:

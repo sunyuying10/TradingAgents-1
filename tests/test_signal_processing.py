@@ -60,6 +60,39 @@ class TestParseRating:
         for r in RATINGS_5_TIER:
             assert parse_rating(f"Rating: {r}") == r
 
+    # --- Chinese free-text fallback (output_language=简体中文) ----------------
+    # When structured output falls back to free text, the PM writes a Chinese
+    # label "评级：**X**" (keyword 评级, fullwidth colon, no space) and the prose
+    # says things like "不是Hold" — which used to make the parser return Hold.
+
+    def test_chinese_label_fullwidth_colon(self):
+        # Regression for the 601231.SS bug: was parsed as Hold, should be Underweight.
+        text = (
+            "# 最终交易决定：环旭电子\n"
+            "## 评级：**Underweight**\n"
+            "## 交易动作：**分批减持25-35%**\n"
+            "## 二、为什么不是Hold，也不是原方案的Sell\n"
+        )
+        assert parse_rating(text) == "Underweight"
+
+    def test_chinese_label_halfwidth_colon(self):
+        assert parse_rating("评级: Sell\n清仓离场。") == "Sell"
+
+    def test_chinese_label_wins_over_negated_prose(self):
+        text = "## 评级：**Sell**\n我们不选Hold，也不是Buy。"
+        assert parse_rating(text) == "Sell"
+
+    def test_negated_rating_words_skipped_in_fallback(self):
+        # No explicit label; must skip negated words and pick the real call.
+        assert parse_rating("本案不是Hold，我们选择 Overweight 建仓。") == "Overweight"
+
+    def test_only_negated_ratings_returns_default(self):
+        assert parse_rating("我们不选Sell，也不是Buy。") == "Hold"
+
+    def test_rating_not_matched_as_substring(self):
+        # "Buyback" / "oversell" must not be read as Buy / Sell.
+        assert parse_rating("Heavy buyback and oversell risk, no call.") == "Hold"
+
 
 # ---------------------------------------------------------------------------
 # SignalProcessor: thin adapter over the heuristic

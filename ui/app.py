@@ -47,10 +47,23 @@ REPORT_STAGES = STAGE_ORDER[:-1]
 # Dropdown suggestions for the tickers list. Users can still type any symbol
 # (accept_new_options), so this is just a convenience shortlist across markets.
 TICKER_SUGGESTIONS = [
-    "NVDA", "AAPL", "MSFT", "TSLA",          # US
+    "NVDA", "INTC", "DRAM", "AAPL", "MSFT", "TSLA",  # US
     "600519.SS", "600522.SS", "000001.SZ",   # A-shares (Shanghai / Shenzhen)
     "0700.HK", "7203.T", "BTC-USD",          # HK / Tokyo / crypto
 ]
+
+# Dropdown universe for the portfolio table — typical, liquid US names. The
+# SelectboxColumn restricts entries to this list, which keeps the input clean;
+# extend it here if you routinely trade something not shown.
+US_STOCKS = [
+    "NVDA", "AAPL", "MSFT", "GOOGL", "AMZN", "META", "TSLA", "AMD", "INTC", "AVGO",
+    "MU", "QCOM", "TSM", "ORCL", "CRM", "ADBE", "NFLX", "SMCI", "PLTR", "COIN",
+    "MRVL", "ARM", "DELL", "JPM", "BAC", "GS", "V", "MA", "DIS", "BA",
+    "WMT", "COST", "HD", "KO", "PEP", "MCD", "NKE", "SBUX", "XOM", "CVX",
+    "PFE", "JNJ", "LLY", "UNH", "MRK", "T", "VZ", "F", "GM", "UBER",
+    "DRAM", "SPY", "QQQ", "IWM", "SMH", "ARKK",
+]
+
 
 # Trader/PM action → (emoji, Streamlit color) for the decision banner + summary.
 _ACTION_STYLE = {
@@ -71,13 +84,31 @@ def _signal_emoji(signal: str) -> str:
 TR = {
     "English": {
         "output_language": "English",
-        "caption": "Multi-agent LLM trading analysis. Configuration (provider, "
-                   "models, API keys) comes from your `.env`; override per-run below.",
+        "caption": "Multi-agent LLM trading analysis. Configure your portfolio, "
+                   "models, and run comprehensive analysis.",
         "run_settings": "Run settings",
-        "tickers": "Tickers",
+        "tickers": "Ticker",
         "tickers_help": "Type a ticker and press Enter to add it to the list, or pick "
                         "from the dropdown. e.g. NVDA, 600519.SS, 0700.HK, BTC-USD. "
                         "Chinese A-shares need a suffix: Shanghai .SS / Shenzhen .SZ.",
+        "portfolio": "Your portfolio (edit the table, then Run)",
+        "portfolio_help": "Add one row per holding: pick the ticker, enter your average "
+                          "cost and share count.<br>Leave cost/shares blank if you don't "
+                          "hold it yet — you'll still get an entry plan.",
+        "pf_tip": "Add/remove rows with the +/🗑 controls. These rows are the tickers to analyze.",
+        "pf_add": "＋ Add row",
+        "pf_total": "Portfolio total",
+        "col_cost": "Cost basis (avg cost)",
+        "col_shares": "Shares",
+        "col_total": "Total value (USD)",
+        "ph_ticker": "Select ticker",
+        "ph_cost": "Enter cost",
+        "ph_shares": "Enter shares",
+        "validate_sub": "Check ticker validity",
+        "ready_title": "Ready to analyze",
+        "chip1_t": "Multi-agent debate", "chip1_s": "Consensus-driven insights",
+        "chip2_t": "Comprehensive analysis", "chip2_s": "Technical, fundamental, risk",
+        "chip3_t": "Actionable outputs", "chip3_s": "Plans, risks, and rationale",
         "date": "Analysis date",
         "language": "Language / 语言",
         "language_help": "Language of the interface and the analyst reports. "
@@ -122,8 +153,8 @@ TR = {
         "failed": "Analysis failed: {err}",
         "save_failed": "Analysis succeeded but saving reports/memory failed: {err}",
         "saved_to": "📁 Reports saved to `{path}`",
-        "prompt_start": "Enter one or more tickers and a date in the sidebar, then "
-                        "click **Run analysis**.",
+        "prompt_start": "Fill in the portfolio table above — ticker, cost, and shares — "
+                        "then click **▶️ Run analysis**.",
         "status_running": "Running…",
         "status_complete": "All done — {n} ticker(s) analyzed",
         "ready": "✅ **{agent}** — {label} ready",
@@ -152,16 +183,58 @@ TR = {
             "trader_investment_plan": ("Trader Proposal", "Trader"),
             "final_trade_decision": ("Final Decision", "Portfolio Manager"),
         },
+        "plan": {
+            "header": "📌 Actionable plan (based on your position)",
+            "no_price": "Live price unavailable (network/proxy) — showing the analysis "
+                        "levels only; re-check prices before ordering.",
+            "live": "Live price", "cost": "Your cost", "pnl": "Unrealized P/L",
+            "target": "Target", "stop": "Stop / review",
+            "c_action": "Action", "c_price": "Price", "c_shares": "Shares", "c_note": "Note",
+            "buy_market": "Buy at market (starter)", "buy_limit": "Buy limit",
+            "buy_breakout": "Add on breakout (buy-stop)",
+            "sell_now": "Sell limit (into strength)", "sell_break": "Sell (on break)",
+            "breakout_trigger": "weekly close >", "on_break": "if breaks",
+            "by_budget": "per budget",
+            "n_shallow": "shallow pullback", "n_support": "near support / above stop",
+            "n_confirm": "trend confirmation", "n_starter": "establish core (size to budget)",
+            "n_strength": "trim into any bounce", "n_exit": "exit remainder",
+            "blended": "If both limits fill, blended cost ≈ ${px}",
+            "to_target": "→ upside to target",
+            "avoid": "Do **not** chase at the current price — ladder below / wait for confirmation.",
+            "note_no_pos": "No holding entered — this is a from-scratch entry plan; size shares to your budget.",
+            "no_long": "Bearish rating and you hold none: **avoid / do not go long.**",
+            "note_hold": "Neutral rating — **hold**; act only at the target or stop line.",
+            "realized": "Realized P/L on this trim ≈ ${v}",
+            "keep_note": "Keep {k} shares (~{pct}%) as a watch position.",
+            "stop_note": "breach this line → stop adding / reduce and re-review.",
+            "disclaimer": "⚠️ Research only, not investment advice. Prices are live quotes — verify before acting.",
+        },
     },
     "中文": {
         "output_language": "简体中文",
-        "caption": "多智能体 LLM 交易分析。配置(provider、模型、API 密钥)来自你的 "
-                   "`.env`;下方可按次覆盖。",
+        "caption": "多智能体 LLM 交易分析。配置你的持仓、模型,一键运行全面分析。",
         "run_settings": "运行设置",
-        "tickers": "证券代码(可多个)",
+        "tickers": "代码",
         "tickers_help": "输入一个代码按回车即可加入列表,或从下拉里选,例如 NVDA、"
                         "600519.SS、0700.HK、BTC-USD。A 股需带交易所后缀:"
                         "上海 .SS / 深圳 .SZ。",
+        "portfolio": "你的持仓(编辑表格后点开始分析)",
+        "portfolio_help": "一行一只:选代码、填你的平均成本价和股数。<br>还没买的可留空成本/股数,"
+                          "也会给你建仓方案。",
+        "pf_tip": "用 +/🗑 增删行。表里的代码就是要分析的标的。",
+        "pf_add": "＋ 添加行",
+        "pf_total": "组合总市值",
+        "col_cost": "成本价(均价)",
+        "col_shares": "股数",
+        "col_total": "总市值(USD)",
+        "ph_ticker": "选择代码",
+        "ph_cost": "输入成本",
+        "ph_shares": "输入股数",
+        "validate_sub": "校验代码有效性",
+        "ready_title": "准备就绪",
+        "chip1_t": "多智能体辩论", "chip1_s": "共识驱动的洞察",
+        "chip2_t": "全面分析", "chip2_s": "技术 / 基本面 / 风险",
+        "chip3_t": "可执行结论", "chip3_s": "方案、风险与依据",
         "date": "分析日期",
         "language": "Language / 语言",
         "language_help": "界面和分析报告的语言。内部智能体辩论保持英文以保证推理质量。",
@@ -202,7 +275,7 @@ TR = {
         "failed": "分析失败:{err}",
         "save_failed": "分析成功,但保存报告/记忆失败:{err}",
         "saved_to": "📁 报告已保存至 `{path}`",
-        "prompt_start": "在左侧填入一个或多个证券代码和日期,然后点击 **开始分析**。",
+        "prompt_start": "在上方持仓表里选好标的、填成本价与股数,然后点 **▶️ 开始分析**。",
         "status_running": "运行中…",
         "status_complete": "全部完成 —— 共分析 {n} 只",
         "ready": "✅ **{agent}** —— {label} 已就绪",
@@ -231,6 +304,31 @@ TR = {
             "trader_investment_plan": ("交易员提案", "交易员"),
             "final_trade_decision": ("最终决策", "组合经理"),
         },
+        "plan": {
+            "header": "📌 可执行结论(结合你的持仓)",
+            "no_price": "实时价格获取失败(网络/代理)—— 仅显示分析给出的价位,下单前请自行核对。",
+            "live": "现价", "cost": "你的成本", "pnl": "浮动盈亏",
+            "target": "目标价", "stop": "止损/复核线",
+            "c_action": "动作", "c_price": "挂单价", "c_shares": "股数", "c_note": "说明",
+            "buy_market": "现价建底仓", "buy_limit": "限价买入",
+            "buy_breakout": "突破加仓(买入止损单)",
+            "sell_now": "限价减仓(逢强)", "sell_break": "跌破减仓",
+            "breakout_trigger": "周线收盘站上", "on_break": "跌破",
+            "by_budget": "按预算",
+            "n_shallow": "浅回调接", "n_support": "近支撑/止损上方",
+            "n_confirm": "趋势确认后追", "n_starter": "建底仓(股数按预算)",
+            "n_strength": "逢反弹卖出", "n_exit": "清掉剩余",
+            "blended": "两笔限价单若都成交,加仓后均价约 ${px}",
+            "to_target": "→ 到目标价空间",
+            "avoid": "**不要**在现价追高 —— 往下挂单接 / 等突破确认再上。",
+            "note_no_pos": "你未填该标的持仓 —— 以下为从零建仓的建议,股数请按你的预算自定。",
+            "no_long": "评级看空且你无持仓:**回避,不建议做多。**",
+            "note_hold": "评级中性 —— **持有观察**,到目标价或止损线再动手。",
+            "realized": "本次减仓兑现盈亏约 ${v}",
+            "keep_note": "保留 {k} 股(约 {pct}%)作为观察仓。",
+            "stop_note": "跌破此线 → 停止加仓 / 减仓并重新复核。",
+            "disclaimer": "⚠️ 研究参考,非投资建议。价格为实时报价,操作前请自行核对。",
+        },
     },
 }
 
@@ -244,21 +342,6 @@ def _has(state: dict, key: str) -> bool:
     """A report key counts as done once it holds non-empty content."""
     val = state.get(key)
     return bool(val) and str(val).strip() != ""
-
-
-def _parse_tickers(raw: str) -> list[str]:
-    """Split a free-form tickers box into a de-duplicated, ordered list.
-
-    Accepts newlines, commas, semicolons, or whitespace as separators so users
-    can paste a list however they have it.
-    """
-    seen, out = set(), []
-    for tok in raw.replace(",", " ").replace(";", " ").split():
-        sym = tok.strip().upper()
-        if sym and sym not in seen:
-            seen.add(sym)
-            out.append(sym)
-    return out
 
 
 def _yahoo_check(s: str):
@@ -437,6 +520,7 @@ def _render_ticker_result(result: dict, t: dict) -> None:
             content = final_state.get(key)
             st.markdown(str(content) if content and str(content).strip() else t["empty"])
     _render_decision(result["signal"], final_state, t)
+    _render_action_plan(result["signal"], final_state, result.get("cost"), result.get("shares"), t)
     if result.get("saved_path"):
         st.caption(t["saved_to"].format(path=result["saved_path"]))
 
@@ -463,8 +547,261 @@ def _render_summary(results: list[dict], t: dict) -> None:
     st.table(rows)
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _live_price(ticker: str):
+    """Latest price from Yahoo, cached 5 min. None on any failure."""
+    import yfinance as yf
+    try:
+        v = getattr(yf.Ticker(ticker).fast_info, "last_price", None)
+        return round(float(v), 2) if v and float(v) > 0 else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _num_after(text: str, keywords: list[str]):
+    """First number following any of ``keywords`` in ``text`` (label-tolerant)."""
+    for kw in keywords:
+        m = re.search(re.escape(kw) + r"[^0-9\-]{0,12}(-?[0-9]+(?:\.[0-9]+)?)", text, re.I)
+        if m:
+            try:
+                return float(m.group(1))
+            except ValueError:
+                continue
+    return None
+
+
+def _build_orders(action: str, price: float, cost, shares, target, stop, ph: dict):
+    """Turn a signal + the user's position into concrete orders and summary lines.
+
+    Returns (orders, lines, risk_level) where orders is a list of
+    (action, price, shares, note) tuples ready for a table.
+    """
+    orders: list[tuple[str, str, str, str]] = []
+    lines: list[str] = []
+    have = bool(shares and shares > 0)
+
+    if action in ("BUY", "OVERWEIGHT"):
+        l1 = round(price * 0.985, 2)
+        l2 = round(max(stop * 1.005, price * 0.95), 2) if (stop and 0 < stop < price) else round(price * 0.95, 2)
+        if l2 >= l1:  # keep the ladder strictly descending
+            l2 = round(l1 * 0.97, 2)
+        brk = round(price * 1.03, 2)
+        if have:
+            a1, a2, ab = max(1, round(shares * 0.6)), max(1, round(shares * 0.4)), max(1, round(shares * 0.3))
+            orders.append((ph["buy_limit"], f"${l1}", str(a1), ph["n_shallow"]))
+            orders.append((ph["buy_limit"], f"${l2}", str(a2), ph["n_support"]))
+            orders.append((ph["buy_breakout"], f"{ph['breakout_trigger']} ${brk}", str(ab), ph["n_confirm"]))
+            if cost:
+                blended = (cost * shares + l1 * a1 + l2 * a2) / (shares + a1 + a2)
+                line = ph["blended"].format(px=f"{blended:.2f}")
+                if target:
+                    line += f" {ph['to_target']} {(target / blended - 1) * 100:+.1f}%"
+                lines.append("• " + line)
+            lines.append("• " + ph["avoid"])
+        else:
+            orders.append((ph["buy_market"], f"${price}", ph["by_budget"], ph["n_starter"]))
+            orders.append((ph["buy_limit"], f"${l2}", ph["by_budget"], ph["n_support"]))
+            lines.append("• " + ph["note_no_pos"])
+        return orders, lines, stop
+
+    if action in ("SELL", "UNDERWEIGHT"):
+        if have:
+            pct = 0.70 if action == "SELL" else 0.55
+            tnow = max(1, round(shares * pct))
+            keep = int(round(shares)) - tnow
+            sp = round(price * 1.01, 2)
+            bp = round(stop, 2) if (stop and stop < price) else round(price * 0.97, 2)
+            orders.append((ph["sell_now"], f"${sp}", str(tnow), ph["n_strength"]))
+            if keep > 0:
+                orders.append((ph["sell_break"], f"{ph['on_break']} ${bp}", str(keep), ph["n_exit"]))
+            if cost:
+                lines.append("• " + ph["realized"].format(v=f"{(sp - cost) * tnow:,.0f}"))
+            if keep > 0:
+                lines.append("• " + ph["keep_note"].format(k=keep, pct=int(keep / shares * 100)))
+        else:
+            lines.append("• " + ph["no_long"])
+        return orders, lines, stop
+
+    lines.append("• " + ph["note_hold"])
+    return orders, lines, stop
+
+
+def _render_action_plan(signal: str, final_state: dict, cost, shares, t: dict) -> None:
+    """Render the position-aware, concrete order plan below a ticker's decision."""
+    ph = t["plan"]
+    ticker = final_state.get("company_of_interest") or ""
+    action = (signal or "").strip().upper()
+    price = _live_price(ticker)
+
+    st.divider()
+    st.markdown(f"### {ph['header']}")
+
+    text = "\n".join(str(final_state.get(k, "")) for k in
+                     ("final_trade_decision", "trader_investment_plan", "investment_plan"))
+    target = _num_after(text, ["Price Target", "目标价格", "目标价"])
+    stop = _num_after(text, ["Stop Loss", "止损"])
+
+    # Top metrics: live price, cost, unrealized P/L, target.
+    c = st.columns(4)
+    c[0].metric(ph["live"], f"${price}" if price is not None else "—")
+    c[1].metric(ph["cost"], f"${cost:.2f}" if cost else "—")
+    if cost and shares and price is not None:
+        c[2].metric(ph["pnl"], f"${(price - cost) * shares:,.0f}", f"{(price / cost - 1) * 100:+.1f}%")
+    else:
+        c[2].metric(ph["pnl"], "—")
+    c[3].metric(ph["target"], f"${target}" if target else "—")
+
+    if price is None:
+        st.info(ph["no_price"])
+        return
+
+    orders, lines, risk = _build_orders(action, price, cost, shares, target, stop, ph)
+    if orders:
+        st.table([{ph["c_action"]: a, ph["c_price"]: p, ph["c_shares"]: s, ph["c_note"]: n}
+                  for a, p, s, n in orders])
+    for ln in lines:
+        st.markdown(ln)
+    if risk:
+        st.markdown(f"🛑 **{ph['stop']}**: ${risk} — {ph['stop_note']}")
+    st.caption(ph["disclaimer"])
+
+
+# Column width ratios for the portfolio grid: ticker, cost, shares, total, delete.
+_PF_COLS = [2.4, 3, 3, 2, 0.6]
+
+_PF_CSS = """
+<style>
+/* Cleaner number cells: drop the +/- steppers to match the mockup inputs. */
+[data-testid="stNumberInput"] button {display:none;}
+[data-testid="stNumberInput"] input, div[data-baseweb="select"] {border-radius:8px;}
+
+.pf-badge {display:inline-flex;align-items:center;justify-content:center;
+  width:26px;height:26px;border-radius:50%;background:#F5564E;color:#fff;
+  font-weight:700;font-size:.85rem;margin-right:10px;flex:0 0 auto;}
+.pf-title {font-size:1.3rem;font-weight:700;display:flex;align-items:center;}
+.pf-help {color:#8a8f98;font-size:.9rem;margin-top:6px;line-height:1.5;}
+.pf-tip {background:#eafaf1;border:1px solid #b7ebc9;color:#217a4b;border-radius:10px;
+  padding:12px 14px;font-size:.86rem;line-height:1.4;}
+.pf-colhead {color:#6b7280;font-size:.8rem;font-weight:600;text-transform:uppercase;
+  letter-spacing:.03em;}
+.pf-total {text-align:left;color:#4b5563;padding-top:8px;font-variant-numeric:tabular-nums;}
+.pf-grand {font-weight:700;color:#111827;font-size:1.05rem;}
+.pf-rowlabel {font-weight:700;padding-top:8px;}
+
+/* "Ready to analyze" card */
+.rd-card {display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;}
+.rd-left {display:flex;align-items:center;gap:16px;}
+.rd-icon {width:52px;height:52px;border-radius:50%;background:#fdecea;display:flex;
+  align-items:center;justify-content:center;font-size:1.4rem;flex:0 0 auto;}
+.rd-title {font-size:1.15rem;font-weight:700;}
+.rd-chips {display:flex;gap:10px;flex-wrap:wrap;}
+.rd-chip {border:1px solid #e5e7eb;border-radius:12px;padding:10px 14px;min-width:150px;
+  background:#fff;}
+.rd-chip .h {font-weight:600;font-size:.9rem;}
+.rd-chip .s {color:#8a8f98;font-size:.78rem;margin-top:2px;}
+</style>
+"""
+
+
+def _pf_add_row() -> None:
+    st.session_state.pf_rows.append(
+        {"id": st.session_state.pf_next_id, "ticker": None, "cost": None, "shares": None})
+    st.session_state.pf_next_id += 1
+
+
+def _pf_del_row(rid: int) -> None:
+    st.session_state.pf_rows = [r for r in st.session_state.pf_rows if r["id"] != rid]
+
+
+def _render_portfolio_card(t: dict):
+    """Custom card-styled portfolio editor. Returns (tickers, positions).
+
+    Each row is Ticker (dropdown) · Cost · Shares · live Total value · delete,
+    with an Add-row control and a Portfolio-total footer. Row state lives in
+    ``st.session_state.pf_rows`` so add/delete survive reruns.
+    """
+    if "pf_rows" not in st.session_state:
+        st.session_state.pf_rows = [
+            {"id": 0, "ticker": "NVDA", "cost": 196.60, "shares": 1.0},
+            {"id": 1, "ticker": "INTC", "cost": None, "shares": None},
+            {"id": 2, "ticker": "DRAM", "cost": None, "shares": None},
+        ]
+        st.session_state.pf_next_id = 3
+
+    with st.container(border=True):
+        head = st.columns([3, 2])
+        with head[0]:
+            st.markdown(
+                f"<div class='pf-title'><span class='pf-badge'>1</span>{t['portfolio']}</div>"
+                f"<div class='pf-help'>{t['portfolio_help']}</div>",
+                unsafe_allow_html=True)
+        with head[1]:
+            st.markdown(f"<div class='pf-tip'>💡 {t['pf_tip']}</div>", unsafe_allow_html=True)
+
+        add_row = st.columns([5, 1])
+        add_row[1].button(t["pf_add"], on_click=_pf_add_row, key="pf_add_btn", width="stretch")
+
+        hc = st.columns(_PF_COLS)
+        for col, key in zip(hc[:4], ("tickers", "col_cost", "col_shares", "col_total"), strict=False):
+            col.markdown(f"<div class='pf-colhead'>{t[key]}</div>", unsafe_allow_html=True)
+
+        tickers: list[str] = []
+        positions: dict[str, dict] = {}
+        grand = 0.0
+        for r in st.session_state.pf_rows:
+            rid = r["id"]
+            c = st.columns(_PF_COLS)
+            idx = US_STOCKS.index(r["ticker"]) if r["ticker"] in US_STOCKS else None
+            tk = c[0].selectbox(t["tickers"], US_STOCKS, index=idx, key=f"pf_tk_{rid}",
+                                label_visibility="collapsed", placeholder=t["ph_ticker"])
+            co = c[1].number_input(t["col_cost"], min_value=0.0, value=r["cost"], key=f"pf_co_{rid}",
+                                   label_visibility="collapsed", placeholder=t["ph_cost"])
+            sh = c[2].number_input(t["col_shares"], min_value=0.0, value=r["shares"], key=f"pf_sh_{rid}",
+                                   label_visibility="collapsed", placeholder=t["ph_shares"])
+            r["ticker"], r["cost"], r["shares"] = tk, co, sh
+            rowval = (co * sh) if (co and sh) else None
+            if rowval:
+                grand += rowval
+            c[3].markdown(
+                f"<div class='pf-total'>{('$' + format(rowval, ',.2f')) if rowval else '—'}</div>",
+                unsafe_allow_html=True)
+            c[4].button("🗑", key=f"pf_del_{rid}", on_click=_pf_del_row, args=(rid,), help="delete row")
+            sym = (tk or "").strip().upper()
+            if sym and sym not in positions:
+                positions[sym] = {"cost": float(co) if co else None, "shares": float(sh) if sh else None}
+                tickers.append(sym)
+
+        st.divider()
+        fc = st.columns(_PF_COLS)
+        fc[0].markdown(f"<div class='pf-rowlabel'>{t['pf_total']}</div>", unsafe_allow_html=True)
+        fc[3].markdown(f"<div class='pf-total pf-grand'>${grand:,.2f}</div>", unsafe_allow_html=True)
+
+    return tickers, positions
+
+
+def _render_ready_card(t: dict) -> None:
+    """The 'Ready to analyze' placeholder card shown before any run."""
+    chips = "".join(
+        f"<div class='rd-chip'><div class='h'>{icon} {t[ht]}</div>"
+        f"<div class='s'>{t[st_]}</div></div>"
+        for icon, ht, st_ in (
+            ("🤝", "chip1_t", "chip1_s"),
+            ("📊", "chip2_t", "chip2_s"),
+            ("🎯", "chip3_t", "chip3_s"),
+        ))
+    with st.container(border=True):
+        st.markdown(
+            f"<div class='rd-card'><div class='rd-left'>"
+            f"<div class='rd-icon'>🎯</div>"
+            f"<div><div class='rd-title'>{t['ready_title']}</div>"
+            f"<div class='pf-help'>{t['prompt_start']}</div></div></div>"
+            f"<div class='rd-chips'>{chips}</div></div>",
+            unsafe_allow_html=True)
+
+
 def main() -> None:
     st.set_page_config(page_title="TradingAgents", page_icon="📈", layout="wide")
+    st.markdown(_PF_CSS, unsafe_allow_html=True)
 
     lang = st.sidebar.radio(
         TR["English"]["language"],
@@ -478,21 +815,12 @@ def main() -> None:
     st.title("📈 TradingAgents")
     st.caption(t["caption"])
 
+    # --- Sidebar: run settings only (date, model, depth). Defined before the
+    # main-area widgets so provider/date/fast/… are available to the handlers.
+    # Every input carries a stable, language-independent key so its value
+    # survives a language switch (which changes the label Streamlit keys on).
     with st.sidebar:
         st.header(t["run_settings"])
-        # Every input carries a stable, language-independent key. Without it,
-        # Streamlit identifies a widget by its (label, position); switching
-        # language changes the labels, so it would treat them as new widgets and
-        # reset their values — wiping the entered tickers. The fixed key makes
-        # the value persist across the language switch.
-        tickers_selected = st.multiselect(
-            t["tickers"],
-            options=TICKER_SUGGESTIONS,
-            default=["NVDA"],
-            accept_new_options=True,
-            help=t["tickers_help"],
-            key="tickers",
-        )
         trade_date = st.date_input(t["date"], value=_dt.date.today(), key="trade_date")
 
         st.divider()
@@ -504,7 +832,7 @@ def main() -> None:
 
         st.divider()
         st.subheader(t["depth_header"])
-        fast = st.checkbox(t["fast_mode"], value=False, help=t["fast_mode_help"], key="fast_mode")
+        fast = st.checkbox(t["fast_mode"], value=True, help=t["fast_mode_help"], key="fast_mode")
         debate_rounds = st.slider(
             t["debate_rounds"], 1, 5, int(DEFAULT_CONFIG["max_debate_rounds"]), disabled=fast, key="debate_rounds"
         )
@@ -515,24 +843,32 @@ def main() -> None:
         if fast:
             debate_rounds = 1
             risk_rounds = 1
-
         validate_first = st.checkbox(t["validate_before"], value=True, key="validate_first")
-        run = st.button(t["run"], type="primary", use_container_width=True)
-        validate_btn = st.button(t["validate"], use_container_width=True)
+
+    # --- Main area: the portfolio card is the primary input. Each row = one
+    # holding (ticker dropdown + cost + shares); those rows ARE the tickers to
+    # analyze, and cost/shares drive the position-aware plan. Run/Validate sit
+    # directly under the card so editing and running are one motion.
+    tickers_all, positions_all = _render_portfolio_card(t)
+
+    st.write("")
+    b_run, b_val, _ = st.columns([2, 2, 3])
+    run = b_run.button(t["run"], type="primary", width="stretch")
+    validate_btn = b_val.button(t["validate"], width="stretch", help=t["validate_sub"])
 
     # Standalone validation: resolve + show the table without running anything.
     if validate_btn:
-        tickers = _parse_tickers(" ".join(tickers_selected))
-        if not tickers:
+        if not tickers_all:
             st.error(t["need_ticker"])
             st.stop()
         with st.spinner(t["validating"]):
-            resolutions = _resolve_all(tickers)
+            resolutions = _resolve_all(tickers_all)
         _render_resolution(resolutions, t)
         st.stop()
 
     if run:
-        tickers = _parse_tickers(" ".join(tickers_selected))
+        tickers = tickers_all
+        positions = dict(positions_all)
         if not tickers:
             st.error(t["need_ticker"])
             st.stop()
@@ -548,6 +884,9 @@ def main() -> None:
                 st.stop()
             fixes = [f'{r["input"]} → {r["resolved"]}' for r in resolutions if r["note"] == "fixed"]
             tickers = [r["resolved"] for r in resolutions]
+            # Carry each row's cost/shares over to its resolved (possibly suffixed) symbol.
+            positions = {r["resolved"]: positions.get(r["input"], {"cost": None, "shares": None})
+                         for r in resolutions}
             if fixes:
                 st.info(t["autofix_note"].format(fixes=", ".join(fixes)))
 
@@ -570,14 +909,17 @@ def main() -> None:
         status = st.status(t["status_running"], expanded=True)
         for i, ticker in enumerate(tickers, start=1):
             status.update(label=t["analyzing_one"].format(ticker=ticker, i=i, n=len(tickers)))
+            pos = positions.get(ticker, {})
             try:
                 final_state, signal, saved_path = run_analysis(ticker, str(trade_date), config, t, status)
                 results.append({"ticker": ticker, "signal": signal,
                                 "final_state": final_state, "saved_path": str(saved_path or ""),
+                                "cost": pos.get("cost"), "shares": pos.get("shares"),
                                 "error": None})
                 status.write(t["ticker_done"].format(ticker=ticker, signal=signal or "N/A"))
             except Exception as exc:  # noqa: BLE001 — one failure shouldn't sink the batch
-                results.append({"ticker": ticker, "error": str(exc)})
+                results.append({"ticker": ticker, "error": str(exc),
+                                "cost": pos.get("cost"), "shares": pos.get("shares")})
                 status.write(t["ticker_failed"].format(ticker=ticker, err=exc))
         status.update(label=t["status_complete"].format(n=len(tickers)), state="complete")
 
@@ -593,7 +935,8 @@ def main() -> None:
             with st.expander(title, expanded=(len(results) == 1)):
                 _render_ticker_result(r, t)
     else:
-        st.info(t["prompt_start"])
+        st.write("")
+        _render_ready_card(t)
 
 
 if __name__ == "__main__":

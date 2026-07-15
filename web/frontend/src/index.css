@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+/* Class-based dark mode: toggle `.dark` on <html>. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --color-brand: #f5564e;
+  --color-brand-600: #e23f37;
+  --color-brand-50: #fdecea;
+}
+
+html {
+  color-scheme: light;
+}
+html.dark {
+  color-scheme: dark;
+}
+
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Prose-ish rendering for the markdown report bodies. */
+.report h1, .report h2, .report h3 { font-weight: 700; margin: 0.8em 0 0.4em; }
+.report h1 { font-size: 1.25rem; }
+.report h2 { font-size: 1.1rem; }
+.report h3 { font-size: 1rem; }
+.report p { margin: 0.5em 0; line-height: 1.65; }
+.report ul, .report ol { margin: 0.5em 0 0.5em 1.25em; list-style: revert; }
+.report li { margin: 0.2em 0; }
+.report strong { font-weight: 700; }
+.report code { background: rgba(127,127,127,0.15); padding: 0 4px; border-radius: 4px; }

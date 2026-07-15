@@ -1,0 +1,371 @@
+"""Run the TradingAgents graph and stream progress as SSE events.
+
+The graph is synchronous and long-running, so the actual work happens in a
+worker thread that pushes events onto an asyncio queue; the async generator
+drains that queue into Server-Sent Events without blocking the event loop.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+from tradingagents.default_config import DEFAULT_CONFIG
+from tradingagents.graph.trading_graph import TradingAgentsGraph
+
+from . import plan as plan_mod
+from .resolve import resolve_all
+from .schemas import AnalyzeRequest
+
+# Report keys in pipeline order (mirrors the CLI/Streamlit STAGE_ORDER).
+STAGE_KEYS = [
+    "market_report", "sentiment_report", "news_report", "fundamentals_report",
+    "investment_plan", "trader_investment_plan", "final_trade_decision",
+]
+
+
+class _Cancelled(Exception):
+    """Raised inside the worker when the client disconnects / hits Stop."""
+
+
+# Tickers run concurrently, each in its own graph instance. The LLM stages (the
+# slow part) overlap; only the shared memory-file bookkeeping is serialized.
+_MAX_PARALLEL = 6
+_MEM_LOCK = threading.Lock()
+
+
+def _asset_type(ticker: str) -> str:
+    return "crypto" if ticker.strip().upper().endswith("-USD") else "stock"
+
+
+def _has(state: dict, key: str) -> bool:
+    val = state.get(key)
+    return bool(val) and str(val).strip() != ""
+
+
+def _build_config(req: AnalyzeRequest) -> dict:
+    config = DEFAULT_CONFIG.copy()
+    if req.provider:
+        config["llm_provider"] = req.provider
+    if req.deep_model:
+        config["deep_think_llm"] = req.deep_model
+    if req.quick_model:
+        config["quick_think_llm"] = req.quick_model
+    if req.backend_url:
+        config["backend_url"] = req.backend_url
+    config["max_debate_rounds"] = 1 if req.fast else req.debate_rounds
+    config["max_risk_discuss_rounds"] = 1 if req.fast else req.risk_rounds
+    config["output_language"] = req.language
+    return config
+
+
+def _reports_payload(final_state: dict) -> dict:
+    """Serializable slice of the final state for the frontend."""
+    out = {k: str(final_state.get(k, "") or "") for k in STAGE_KEYS}
+    out["company_of_interest"] = final_state.get("company_of_interest", "")
+    inv = final_state.get("investment_debate_state") or {}
+    risk = final_state.get("risk_debate_state") or {}
+    out["bull_history"] = str(inv.get("bull_history", "") or "")
+    out["bear_history"] = str(inv.get("bear_history", "") or "")
+    out["risk_risky"] = str(risk.get("risky_history", "") or "")
+    out["risk_safe"] = str(risk.get("safe_history", "") or "")
+    out["risk_neutral"] = str(risk.get("neutral_history", "") or "")
+    return out
+
+
+def _run_ticker(ticker: str, date: str, pos, config: dict, emit, cancel) -> None:
+    """Analyze one ticker end-to-end in its own graph instance, emitting events.
+
+    Each ticker gets a fresh TradingAgentsGraph so concurrent runs don't share
+    mutable state; only the memory-file read/write is serialized via _MEM_LOCK.
+    """
+    if cancel.is_set():
+        return
+    cost = pos.cost if pos else None
+    shares = pos.shares if pos else None
+    budget = pos.budget if pos else None
+    emit({"event": "ticker_start", "ticker": ticker})
+    try:
+        asset_type = _asset_type(ticker)
+        ta = TradingAgentsGraph(debug=False, config=config)
+        with _MEM_LOCK:
+            try:
+                ta._resolve_pending_entries(ticker)
+            except Exception:  # noqa: BLE001
+                pass
+            past_context = ta.memory_log.get_past_context(ticker)
+        instrument_context = ta.resolve_instrument_context(ticker, asset_type)
+        init_state = ta.propagator.create_initial_state(
+            ticker, date, asset_type=asset_type,
+            past_context=past_context, instrument_context=instrument_context,
+        )
+        args = ta.propagator.get_graph_args()
+
+        done: set[str] = set()
+        final_state: dict = {}
+        for chunk in ta.graph.stream(init_state, **args):
+            if cancel.is_set():
+                raise _Cancelled()
+            final_state.update(chunk)
+            for key in STAGE_KEYS:
+                if key not in done and _has(final_state, key):
+                    done.add(key)
+                    emit({"event": "stage", "ticker": ticker, "stage": key})
+
+        signal = ta.process_signal(final_state.get("final_trade_decision", ""))
+        with _MEM_LOCK:
+            try:
+                ta.memory_log.store_decision(
+                    ticker=ticker, trade_date=date,
+                    final_trade_decision=final_state.get("final_trade_decision", ""))
+                saved = ta.save_reports(final_state, ticker)
+                _write_position(saved, cost, shares, budget)  # snapshot holdings with the run
+            except Exception:  # noqa: BLE001 — persistence is best-effort
+                pass
+        plan = plan_mod.build_plan(signal, ticker, cost, shares, final_state, budget=budget,
+                                   price=(pos.price if pos else None))
+        emit({
+            "event": "ticker_done", "ticker": ticker, "signal": signal,
+            "reports": _reports_payload(final_state), "plan": plan,
+            "cost": cost, "shares": shares,
+        })
+    except _Cancelled:
+        pass  # Stop pressed — leave this ticker unfinished
+    except Exception as exc:  # noqa: BLE001 — one failure shouldn't sink the batch
+        emit({"event": "ticker_error", "ticker": ticker, "error": str(exc)})
+
+
+def _worker(req: AnalyzeRequest, emit, cancel) -> None:
+    """Validate, then run all tickers concurrently, emitting events."""
+    positions = {(p.ticker or "").strip().upper(): p for p in req.positions if (p.ticker or "").strip()}
+    tickers = list(positions.keys())
+
+    if req.validate_tickers and tickers:
+        resolutions = resolve_all(tickers)
+        bad = [r for r in resolutions if not r["ok"]]
+        if bad:
+            emit({"event": "invalid", "resolutions": resolutions})
+            return
+        # Carry positions over to resolved (possibly suffixed) symbols.
+        new_positions = {}
+        new_tickers = []
+        for r in resolutions:
+            sym = r["resolved"]
+            new_positions[sym] = positions.get(r["input"], None)
+            new_tickers.append(sym)
+        positions, tickers = new_positions, new_tickers
+        fixes = [{"from": r["input"], "to": r["resolved"]} for r in resolutions if r["note"] == "fixed"]
+        if fixes:
+            emit({"event": "autofix", "fixes": fixes})
+
+    if not tickers:
+        return
+    config = _build_config(req)
+    workers = min(len(tickers), _MAX_PARALLEL)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        futures = [ex.submit(_run_ticker, tk, req.date, positions.get(tk), config, emit, cancel) for tk in tickers]
+        for f in futures:
+            f.result()  # per-ticker errors already handled inside _run_ticker
+
+
+# --- Run registry: analysis runs as a background job; the frontend polls -----
+# This replaces SSE streaming, which buffering proxies (e.g. Privoxy) break over
+# a long-lived connection. Short poll requests are immune to that.
+_RUNS: dict[str, dict] = {}
+
+
+def start_run(req: AnalyzeRequest) -> str:
+    """Kick off an analysis in a background thread; return its run id."""
+    rid = uuid.uuid4().hex[:12]
+    n = len([p for p in req.positions if (p.ticker or "").strip()])
+    lock = threading.Lock()
+    state: dict = {
+        "status": "running",
+        # tickers: { TICKER: {stages: [...], status: running|done|error} } — per
+        # ticker because they run concurrently now.
+        "progress": {"n": n, "tickers": {}},
+        "results": [], "autofix": None, "invalid": None, "error": None, "done": False,
+        "_cancel": threading.Event(),
+    }
+    _RUNS[rid] = state
+
+    def _tp(ticker: str) -> dict:
+        return state["progress"]["tickers"].setdefault(ticker, {"stages": [], "status": "running"})
+
+    def emit(ev: dict) -> None:
+        e = ev.get("event")
+        with lock:  # emit is called from many ticker threads at once
+            if e == "ticker_start":
+                _tp(ev["ticker"])
+            elif e == "stage":
+                _tp(ev["ticker"])["stages"].append(ev["stage"])
+            elif e == "ticker_done":
+                _tp(ev["ticker"])["status"] = "done"
+                state["results"].append({k: ev[k] for k in ("ticker", "signal", "reports", "plan", "cost", "shares")})
+            elif e == "ticker_error":
+                _tp(ev["ticker"])["status"] = "error"
+                state["results"].append({"ticker": ev["ticker"], "error": ev["error"]})
+            elif e == "autofix":
+                state["autofix"] = ev["fixes"]
+            elif e == "invalid":
+                state["invalid"] = ev["resolutions"]
+            elif e == "fatal":
+                state["error"] = ev["error"]
+
+    def job() -> None:
+        try:
+            _worker(req, emit, state["_cancel"])
+        except Exception as exc:  # noqa: BLE001
+            state["error"] = str(exc)
+        finally:
+            state["done"] = True
+            state["status"] = "done"
+
+    threading.Thread(target=job, daemon=True).start()
+    return rid
+
+
+def get_run(rid: str) -> dict | None:
+    """Serializable snapshot of a run (progress + results-so-far), or None."""
+    st = _RUNS.get(rid)
+    if st is None:
+        return None
+    return {k: v for k, v in st.items() if not k.startswith("_")}
+
+
+def cancel_run(rid: str) -> bool:
+    st = _RUNS.get(rid)
+    if st is None:
+        return False
+    st["_cancel"].set()
+    return True
+
+
+# --- Load previously-saved reports from disk (no re-run) ---------------------
+_REPORTS_DIR = Path.home() / ".tradingagents" / "logs" / "reports"
+
+# Map each UI report key to the file the pipeline saved it under.
+_FILE_MAP = {
+    "market_report": "1_analysts/market.md",
+    "sentiment_report": "1_analysts/sentiment.md",
+    "news_report": "1_analysts/news.md",
+    "fundamentals_report": "1_analysts/fundamentals.md",
+    "investment_plan": "2_research/manager.md",
+    "trader_investment_plan": "3_trading/trader.md",
+    "final_trade_decision": "5_portfolio/decision.md",
+    "bull_history": "2_research/bull.md",
+    "bear_history": "2_research/bear.md",
+    "risk_risky": "4_risk/aggressive.md",
+    "risk_safe": "4_risk/conservative.md",
+    "risk_neutral": "4_risk/neutral.md",
+}
+
+
+def _write_position(report_dir, cost, shares, budget) -> None:
+    """Snapshot the holdings used for a run, so history reflects what was analyzed."""
+    if not report_dir:
+        return
+    try:
+        (Path(report_dir) / "position.json").write_text(
+            json.dumps({"cost": cost, "shares": shares, "budget": budget}), encoding="utf-8")
+    except Exception:  # noqa: BLE001 — best-effort
+        pass
+
+
+def _read_position(d: Path) -> dict:
+    """Read the holdings snapshot saved with a run (empty dict if absent)."""
+    fp = d / "position.json"
+    if fp.exists():
+        try:
+            return json.loads(fp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            return {}
+    return {}
+
+
+def _latest_report_dir(ticker: str, date: str):
+    """Most recent saved report dir for ``TICKER`` on ``date`` (YYYY-MM-DD)."""
+    prefix = f"{ticker}_{date.replace('-', '')}_"
+    if not _REPORTS_DIR.is_dir():
+        return None
+    cands = sorted(d for d in _REPORTS_DIR.glob(prefix + "*") if d.is_dir())
+    return cands[-1] if cands else None
+
+
+_DIR_RE = re.compile(r"^(.+)_(\d{8})_(\d{6})$")
+
+
+def _result_from_dir(d, ticker: str, cost, shares, budget, price=None) -> dict:
+    """Rebuild one TickerResult-shaped dict from a saved report directory."""
+    from tradingagents.agents.utils.rating import parse_rating
+
+    reports = {"company_of_interest": ticker}
+    for key, rel in _FILE_MAP.items():
+        fp = d / rel
+        reports[key] = fp.read_text(encoding="utf-8") if fp.exists() else ""
+    signal = parse_rating(reports["final_trade_decision"])
+    plan = plan_mod.build_plan(signal, ticker, cost, shares, reports, budget=budget, price=price)
+    return {"ticker": ticker, "signal": signal, "reports": reports,
+            "plan": plan, "cost": cost, "shares": shares}
+
+
+def load_disk_results(req: AnalyzeRequest) -> list[dict]:
+    """Rebuild results from the LATEST saved report for each holding on the date."""
+    out: list[dict] = []
+    for p in req.positions:
+        tk = (p.ticker or "").strip().upper()
+        if not tk:
+            continue
+        d = _latest_report_dir(tk, req.date)
+        if d is None:
+            out.append({"ticker": tk, "error": f"no saved report for {req.date}"})
+            continue
+        out.append(_result_from_dir(d, tk, p.cost, p.shares, p.budget, p.price))
+    return out
+
+
+def load_run_result(run: str, cost=None, shares=None, budget=None) -> dict:
+    """Load one SPECIFIC saved run by its directory name (e.g. NVDA_20260709_181500).
+
+    If the caller passes no holdings, restore the snapshot saved with that run so
+    history faithfully reflects the holdings analyzed at the time.
+    """
+    d = _REPORTS_DIR / run
+    if not d.is_dir():
+        return {"ticker": run, "error": f"run '{run}' not found"}
+    if cost is None and shares is None and budget is None:
+        snap = _read_position(d)
+        cost, shares, budget = snap.get("cost"), snap.get("shares"), snap.get("budget")
+    m = _DIR_RE.match(run)
+    ticker = m.group(1) if m else run
+    return _result_from_dir(d, ticker, cost, shares, budget)
+
+
+def recent_history(limit: int = 3) -> list[dict]:
+    """Most recent saved analyses across all tickers: {ticker, date, time, signal}."""
+    from tradingagents.agents.utils.rating import parse_rating
+
+    if not _REPORTS_DIR.is_dir():
+        return []
+    entries = []
+    for d in _REPORTS_DIR.iterdir():
+        m = _DIR_RE.match(d.name)
+        if d.is_dir() and m:
+            entries.append((m.group(2), m.group(3), m.group(1), d))  # (ymd, hms, ticker, dir)
+    entries.sort(reverse=True)  # newest first (fixed-width date/time strings sort lexically)
+    out = []
+    for ymd, hms, ticker, d in entries[:limit]:
+        dec = d / "5_portfolio" / "decision.md"
+        signal = parse_rating(dec.read_text(encoding="utf-8")) if dec.exists() else ""
+        out.append({
+            "ticker": ticker,
+            "date": f"{ymd[:4]}-{ymd[4:6]}-{ymd[6:]}",
+            "time": f"{hms[:2]}:{hms[2:4]}",
+            "signal": signal,
+            "run": d.name,
+        })
+    return out
