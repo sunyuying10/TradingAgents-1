@@ -468,3 +468,6 @@ web/backend/__pycache__/
 # project scripts dir is tracked (override the template [Ss]cripts rule)
 !/scripts/
 /scripts/*.log
+
+# frontend src/lib is tracked (override the template lib/ rule)
+!web/frontend/src/lib/

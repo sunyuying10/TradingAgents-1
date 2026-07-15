@@ -77,6 +77,30 @@ def _reports_payload(final_state: dict) -> dict:
     return out
 
 
+def _with_live_price(instrument_context: str, ticker: str, price) -> str:
+    """Thread a user-supplied real-time price into the shared instrument context.
+
+    Every agent reads ``instrument_context``, so appending a live-price note here
+    anchors the whole graph's entry/exit-timing, target, and above/below-level
+    reasoning to the current price instead of the delayed daily close that ends
+    the OHLCV history. The historical indicators (RSI/MACD/MAs) still come from
+    the close series — the note says so and asks the agents to reconcile the gap.
+    Returns the context unchanged when no override was given.
+    """
+    if price is None:
+        return instrument_context
+    return (
+        f"{instrument_context}\n\n[Real-time price] The user provided a current "
+        f"real-time price of ${price} for {ticker} (e.g. from their broker), which "
+        f"is more recent than the delayed daily close that ends the OHLCV history. "
+        f"Treat ${price} as the LATEST/current price when judging entry/exit timing, "
+        f"price targets, and whether price sits above or below key technical levels. "
+        f"The historical technical indicators (RSI/MACD/moving averages) remain "
+        f"computed from the daily close series and are unchanged; reconcile any gap "
+        f"explicitly."
+    )
+
+
 def _run_ticker(ticker: str, date: str, pos, config: dict, emit, cancel) -> None:
     """Analyze one ticker end-to-end in its own graph instance, emitting events.
 
@@ -99,6 +123,8 @@ def _run_ticker(ticker: str, date: str, pos, config: dict, emit, cancel) -> None
                 pass
             past_context = ta.memory_log.get_past_context(ticker)
         instrument_context = ta.resolve_instrument_context(ticker, asset_type)
+        instrument_context = _with_live_price(
+            instrument_context, ticker, pos.price if pos else None)
         init_state = ta.propagator.create_initial_state(
             ticker, date, asset_type=asset_type,
             past_context=past_context, instrument_context=instrument_context,
