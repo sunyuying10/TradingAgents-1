@@ -164,17 +164,21 @@ def _run_ticker(ticker: str, date: str, pos, config: dict, emit, cancel) -> None
                     emit({"event": "stage", "ticker": ticker, "stage": key})
 
         signal = ta.process_signal(final_state.get("final_trade_decision", ""))
+        saved = None
         with _MEM_LOCK:
             try:
                 ta.memory_log.store_decision(
                     ticker=ticker, trade_date=date,
                     final_trade_decision=final_state.get("final_trade_decision", ""))
                 saved = ta.save_reports(final_state, ticker)
-                _write_position(saved, cost, shares, budget)  # snapshot holdings with the run
             except Exception:  # noqa: BLE001 — persistence is best-effort
                 pass
         plan = plan_mod.build_plan(signal, ticker, cost, shares, final_state, budget=budget,
                                    price=(pos.price if pos else None))
+        # Snapshot holdings + the price the plan actually used, so loading this run
+        # from history reproduces these exact numbers instead of re-fetching a live
+        # price that drifts intraday (build_plan is done, so plan["price"] is final).
+        _write_position(saved, cost, shares, budget, price=plan.get("price"))
         emit({
             "event": "ticker_done", "ticker": ticker, "signal": signal,
             "reports": _reports_payload(final_state), "plan": plan,
@@ -312,8 +316,9 @@ _FILE_MAP = {
 }
 
 
-def _write_position(report_path, cost, shares, budget) -> None:
-    """Snapshot the holdings used for a run, so history reflects what was analyzed.
+def _write_position(report_path, cost, shares, budget, price=None) -> None:
+    """Snapshot the holdings AND the price used for a run, so history reproduces
+    it faithfully instead of re-fetching a drifting live price on every load.
 
     ``report_path`` may be the run DIRECTORY or the ``complete_report.md`` file
     inside it — ``save_reports`` returns the latter, so normalise a file path to
@@ -327,7 +332,8 @@ def _write_position(report_path, cost, shares, budget) -> None:
         d = d.parent
     try:
         (d / "position.json").write_text(
-            json.dumps({"cost": cost, "shares": shares, "budget": budget}), encoding="utf-8")
+            json.dumps({"cost": cost, "shares": shares, "budget": budget, "price": price}),
+            encoding="utf-8")
     except Exception:  # noqa: BLE001 — best-effort
         pass
 
@@ -393,12 +399,14 @@ def load_run_result(run: str, cost=None, shares=None, budget=None) -> dict:
     d = _REPORTS_DIR / run
     if not d.is_dir():
         return {"ticker": run, "error": f"run '{run}' not found"}
+    price = None
     if cost is None and shares is None and budget is None:
         snap = _read_position(d)
         cost, shares, budget = snap.get("cost"), snap.get("shares"), snap.get("budget")
+        price = snap.get("price")  # frozen run-time price; None on pre-fix runs → live fallback
     m = _DIR_RE.match(run)
     ticker = m.group(1) if m else run
-    return _result_from_dir(d, ticker, cost, shares, budget)
+    return _result_from_dir(d, ticker, cost, shares, budget, price=price)
 
 
 def recent_history(limit: int = 3) -> list[dict]:

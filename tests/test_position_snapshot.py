@@ -22,14 +22,22 @@ class TestPositionSnapshot:
     def test_snapshot_written_when_given_the_complete_report_file(self, tmp_path):
         run = self._make_run(tmp_path)
         # save_reports returns the .md file path — the real call site.
-        _write_position(run / "complete_report.md", 171.12, 1, None)
+        _write_position(run / "complete_report.md", 171.12, 1, None, price=172.32)
         assert (run / "position.json").exists()          # in the DIR, not under the file
-        assert _read_position(run) == {"cost": 171.12, "shares": 1, "budget": None}
+        assert _read_position(run) == {
+            "cost": 171.12, "shares": 1, "budget": None, "price": 172.32}
 
     def test_snapshot_written_when_given_the_directory(self, tmp_path):
         run = self._make_run(tmp_path)
-        _write_position(run, 204.82, 3, 10000)
-        assert _read_position(run) == {"cost": 204.82, "shares": 3, "budget": 10000}
+        _write_position(run, 204.82, 3, 10000, price=209.93)
+        assert _read_position(run) == {
+            "cost": 204.82, "shares": 3, "budget": 10000, "price": 209.93}
+
+    def test_price_is_frozen_so_history_does_not_drift(self, tmp_path):
+        # The run-time price must be persisted (not re-fetched live on each load).
+        run = self._make_run(tmp_path)
+        _write_position(run, 204.82, 3, None, price=209.93)
+        assert _read_position(run)["price"] == 209.93
 
     def test_no_report_path_is_a_noop(self, tmp_path):
         _write_position(None, 1, 1, 1)   # must not raise
