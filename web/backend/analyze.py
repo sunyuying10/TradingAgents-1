@@ -77,27 +77,41 @@ def _reports_payload(final_state: dict) -> dict:
     return out
 
 
-def _with_live_price(instrument_context: str, ticker: str, price) -> str:
-    """Thread a user-supplied real-time price into the shared instrument context.
+def _with_live_price(instrument_context: str, ticker: str, price, source: str = "user") -> str:
+    """Thread the current price into the shared instrument context.
 
     Every agent reads ``instrument_context``, so appending a live-price note here
     anchors the whole graph's entry/exit-timing, target, and above/below-level
     reasoning to the current price instead of the delayed daily close that ends
     the OHLCV history. The historical indicators (RSI/MACD/MAs) still come from
     the close series — the note says so and asks the agents to reconcile the gap.
-    Returns the context unchanged when no override was given.
+
+    ``source`` picks the honest provenance wording: ``"user"`` for a price the
+    user typed (e.g. a broker's real-time quote), ``"fetched"`` for the latest
+    price auto-pulled from Yahoo (intraday during market hours, otherwise the last
+    regular close; possibly delayed up to ~15 min). Returns the context unchanged
+    when no price is available.
     """
     if price is None:
         return instrument_context
+    if source == "fetched":
+        origin = (
+            f"The latest market price for {ticker} auto-fetched from Yahoo is ${price} "
+            f"(intraday during market hours, otherwise the last regular-session close; "
+            f"it can be delayed up to ~15 min and excludes pre/post-market)"
+        )
+    else:
+        origin = (
+            f"The user provided a current real-time price of ${price} for {ticker} "
+            f"(e.g. from their broker)"
+        )
     return (
-        f"{instrument_context}\n\n[Real-time price] The user provided a current "
-        f"real-time price of ${price} for {ticker} (e.g. from their broker), which "
-        f"is more recent than the delayed daily close that ends the OHLCV history. "
-        f"Treat ${price} as the LATEST/current price when judging entry/exit timing, "
-        f"price targets, and whether price sits above or below key technical levels. "
-        f"The historical technical indicators (RSI/MACD/moving averages) remain "
-        f"computed from the daily close series and are unchanged; reconcile any gap "
-        f"explicitly."
+        f"{instrument_context}\n\n[Current price] {origin}, which is more recent than "
+        f"the delayed daily close that ends the OHLCV history. Treat ${price} as the "
+        f"LATEST/current price when judging entry/exit timing, price targets, and "
+        f"whether price sits above or below key technical levels. The historical "
+        f"technical indicators (RSI/MACD/moving averages) remain computed from the "
+        f"daily close series and are unchanged; reconcile any gap explicitly."
     )
 
 
@@ -123,8 +137,15 @@ def _run_ticker(ticker: str, date: str, pos, config: dict, emit, cancel) -> None
                 pass
             past_context = ta.memory_log.get_past_context(ticker)
         instrument_context = ta.resolve_instrument_context(ticker, asset_type)
+        # Anchor the analysis to the current price: the user's override if given,
+        # else the latest price Yahoo has right now (near-real-time intraday during
+        # market hours) so a session's move away from yesterday's close is reflected
+        # in the decision — the plan layer still fetches its own fresh price at the end.
+        override = pos.price if pos else None
+        eff_price = override if override is not None else plan_mod.live_price(ticker)
         instrument_context = _with_live_price(
-            instrument_context, ticker, pos.price if pos else None)
+            instrument_context, ticker, eff_price,
+            source="user" if override is not None else "fetched")
         init_state = ta.propagator.create_initial_state(
             ticker, date, asset_type=asset_type,
             past_context=past_context, instrument_context=instrument_context,

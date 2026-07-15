@@ -27,3 +27,13 @@ class TestLivePriceContext:
     def test_override_survives_a_share_style_price(self):
         out = _with_live_price("601231.SS identity", "601231.SS", 28.87)
         assert "$28.87" in out and "601231.SS" in out
+
+    def test_user_source_says_user_provided(self):
+        out = _with_live_price(self.BASE, "NVDA", 211.0, source="user")
+        assert "user provided" in out.lower()
+
+    def test_fetched_source_is_labelled_auto_fetched_not_user(self):
+        out = _with_live_price(self.BASE, "NVDA", 211.59, source="fetched")
+        assert "$211.59" in out
+        assert "auto-fetched" in out.lower() or "yahoo" in out.lower()
+        assert "user provided" not in out.lower()   # must not misattribute to the user
