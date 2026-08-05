@@ -37,16 +37,39 @@ def live_price(ticker: str) -> float | None:
     return price
 
 
+# A currency-tagged number: $350, ¥12.5, US$400, $1,234.5 (comma groups ok).
+_MONEY_RE = re.compile(r"(?:US)?\s*[$¥]\s*(-?[0-9][0-9,]*(?:\.[0-9]+)?)")
+# A bare number (fallback only).
+_BARE_RE = re.compile(r"[^0-9\-]{0,12}(-?[0-9]+(?:\.[0-9]+)?)")
+
+
 def _num_after(text: str, keywords: list[str]) -> float | None:
-    """First number following any of ``keywords`` in ``text`` (label-tolerant)."""
+    """First *price-like* number following any of ``keywords`` in ``text``.
+
+    Prefers a currency-tagged number ($/¥/US$) within a short window after the
+    keyword, so list markers ("2."), horizons ("12 个月"), and phase numbers
+    ("第 2 阶段") aren't mistaken for a price — the failure mode a bare
+    "first number after the label" regex hit on newer models' markdown output.
+    Falls back to a bare number only when no tagged one sits near any keyword.
+    """
+    best_bare: float | None = None
     for kw in keywords:
-        m = re.search(re.escape(kw) + r"[^0-9\-]{0,12}(-?[0-9]+(?:\.[0-9]+)?)", text, re.I)
-        if m:
-            try:
-                return float(m.group(1))
-            except ValueError:
-                continue
-    return None
+        for m in re.finditer(re.escape(kw), text, re.I):
+            window = text[m.end(): m.end() + 40]
+            cm = _MONEY_RE.search(window)
+            if cm:
+                try:
+                    return float(cm.group(1).replace(",", ""))
+                except ValueError:
+                    pass
+            if best_bare is None:
+                bm = _BARE_RE.match(window)
+                if bm:
+                    try:
+                        best_bare = float(bm.group(1))
+                    except ValueError:
+                        pass
+    return best_bare
 
 
 def _lot_size(ticker: str) -> int:
@@ -200,6 +223,15 @@ def build_plan(signal: str, ticker: str, cost, shares, final_state: dict, budget
     lot = _lot_size(ticker)
     # Manual override (e.g. broker real-time) wins; else the delayed yfinance price.
     price = price if price is not None else live_price(ticker)
+
+    # Backstop: a level wildly off the current price (a $2 "target" for a $328
+    # stock) is almost certainly a misparse — drop it rather than emit a nonsense
+    # order ladder. Loose 0.1×–10× band only kills garbage, not real targets.
+    if price:
+        if target is not None and not (0.1 * price <= target <= 10 * price):
+            target = None
+        if stop is not None and not (0.1 * price <= stop <= 10 * price):
+            stop = None
     pnl = None
     if cost and shares and price is not None:
         pnl = {"abs": round((price - cost) * shares, 2), "pct": round((price / cost - 1) * 100, 2)}

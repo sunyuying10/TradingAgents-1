@@ -168,9 +168,10 @@ def analyze_consensus(ticker: str, n: int = 5, cost: float | None = None,
     """
     d = date or _today()
     rid = az.start_consensus(
-        ticker, d, int(n),
-        AnalyzeRequest(positions=[Position(ticker=ticker, cost=cost, shares=shares, budget=budget)], date=d),
-        cost=cost, shares=shares, budget=budget)
+        AnalyzeRequest(
+            positions=[Position(ticker=ticker, cost=cost, shares=shares, budget=budget)],
+            date=d),
+        int(n))
     return (f"已启动 {ticker} 的 *{n} 次共识分析*(run_id: `{rid}`),约 5-10 分钟。\n"
             f"用 analysis_status('{rid}') 看投票分布 + 挂单方案。")
 
@@ -184,11 +185,17 @@ def analysis_status(run_id: str) -> str:
         return f"未找到 run_id `{run_id}`(可能进程已重启)。可用 latest_analysis 读已存报告。"
     if st.get("kind") == "consensus":
         prog = st["progress"]
+        tks = prog.get("tickers", {})
+        n_each = prog.get("n", 0)
         if not st["done"]:
-            return f"共识进行中:{prog['done']}/{prog['n']} 次完成…"
+            parts = [f"{tk} {v.get('done', 0)}/{v.get('n', n_each)}" for tk, v in tks.items()]
+            return "共识进行中(每只 " + str(n_each) + " 次):" + " · ".join(parts) + " …"
         if st.get("error"):
             return f"共识失败:{st['error']}"
-        return _fmt_consensus(st.get("consensus"))
+        cons = st.get("consensus") or []
+        if not cons:
+            return "共识无有效结果(所有抽样都失败了)。"
+        return "\n\n".join(_fmt_consensus(c) for c in cons)
     prog = st["progress"]
     tks = prog["tickers"]
     done = sum(1 for v in tks.values() if v["status"] in ("done", "error"))

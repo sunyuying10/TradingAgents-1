@@ -336,8 +336,17 @@ def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
     votes = Counter(sigs)
     modal, modal_ct = (votes.most_common(1)[0] if votes else ("N/A", 0))
 
+    def _plausible(v) -> bool:
+        # Drop levels wildly off the price (a misparsed $2 "target" for a $328
+        # stock) so one bad draw can't drag the median band to nonsense.
+        if v is None:
+            return False
+        if price:
+            return 0.1 * price <= v <= 10 * price
+        return True
+
     def band(key: str):
-        xs = sorted(d[key] for d in draws if d.get(key) is not None)
+        xs = sorted(d[key] for d in draws if _plausible(d.get(key)))
         if not xs:
             return None
         return {"median": round(statistics.median(xs), 2),
@@ -356,22 +365,44 @@ def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
     }
 
 
-def start_consensus(ticker: str, date: str, n: int, req: AnalyzeRequest,
-                    cost=None, shares=None, budget=None, price=None) -> str:
-    """Kick off N independent analysis draws for one ticker; return a run id.
+def _finish_ticker(ticker: str, draws: list[dict], px, pos) -> dict:
+    """Fold one ticker's draws into a consensus dict + a position-aware order
+    ladder (modal signal + MEDIAN target/stop, sized to the holding)."""
+    c = _aggregate_consensus(ticker, draws, px)
+    # Concrete, position-aware order ladder from the modal signal + median
+    # target/stop — so consensus answers "buy how much, at what price".
+    if c["n"] and c.get("modal_signal") not in (None, "N/A"):
+        c["plan"] = plan_mod.build_plan(
+            c["modal_signal"], ticker,
+            getattr(pos, "cost", None), getattr(pos, "shares", None), {},
+            budget=getattr(pos, "budget", None), price=px,
+            target=(c["target"] or {}).get("median"),
+            stop=(c["stop"] or {}).get("median"))
+    return c
 
-    Poll get_run(rid): state has kind="consensus", progress={n, done}, and a
-    `consensus` result dict once done. The consensus carries a `plan` built from
-    the modal signal + MEDIAN target/stop, sized to the holding (cost/shares/
-    budget), so the owner gets concrete order prices — not just a vote split.
+
+def start_consensus(req: AnalyzeRequest, n: int) -> str:
+    """Kick off N independent analysis draws for EVERY ticker in `req`; return a run id.
+
+    Poll get_run(rid): state has kind="consensus", progress={n, tickers:{TK:{done,n}}},
+    and a `consensus` LIST — one aggregated dict per ticker, appended as each
+    ticker's draws all land. Each carries a `plan` built from the modal signal +
+    MEDIAN target/stop, sized to that row's holding (cost/shares/budget), so the
+    owner gets concrete order prices — not just a vote split.
     """
-    ticker = (ticker or "").strip().upper()
-    n = max(1, min(int(n), 9))  # cap to keep cost bounded
+    n = max(1, min(int(n), 9))  # cap draws-per-ticker to keep cost bounded
+    # Dedupe by symbol (last row wins), preserving first-seen order.
+    positions: dict[str, object] = {}
+    for p in req.positions:
+        tk = (p.ticker or "").strip().upper()
+        if tk:
+            positions[tk] = p
+    tickers = list(positions.keys())
     rid = uuid.uuid4().hex[:12]
     state: dict = {
         "status": "running", "kind": "consensus",
-        "progress": {"n": n, "done": 0, "ticker": ticker},
-        "consensus": None, "error": None, "done": False,
+        "progress": {"n": n, "tickers": {tk: {"done": 0, "n": n} for tk in tickers}},
+        "consensus": [], "error": None, "done": False,
         "_cancel": threading.Event(),
     }
     _RUNS[rid] = state
@@ -379,33 +410,45 @@ def start_consensus(ticker: str, date: str, n: int, req: AnalyzeRequest,
     def job() -> None:
         try:
             config = _build_config(req)
-            # User override wins; else one shared live price for all draws + the plan.
-            px = price if price is not None else plan_mod.live_price(ticker)
             cancel = state["_cancel"]
-            draws: list[dict] = []
+            # One shared live price per ticker (user override wins), reused by all
+            # of that ticker's draws + its plan.
+            prices = {tk: (getattr(positions[tk], "price", None)
+                           if getattr(positions[tk], "price", None) is not None
+                           else plan_mod.live_price(tk))
+                      for tk in tickers}
+            draws: dict[str, list[dict]] = {tk: [] for tk in tickers}
+            done_tickers: set[str] = set()
             lock = threading.Lock()
-            workers = min(n, _MAX_PARALLEL)
+            # Flatten to N draws × M tickers and share ONE bounded worker pool, so
+            # total cost stays capped regardless of how many rows the user has.
+            tasks = [tk for tk in tickers for _ in range(n)]
+            workers = min(len(tasks), _MAX_PARALLEL) or 1
             with ThreadPoolExecutor(max_workers=workers) as ex:
-                futs = [ex.submit(_analyze_draw, ticker, date, config, cancel, px)
-                        for _ in range(n)]
-                for f in as_completed(futs):
+                fut_tk = {ex.submit(_analyze_draw, tk, req.date, config, cancel, prices[tk]): tk
+                          for tk in tasks}
+                for f in as_completed(fut_tk):
+                    tk = fut_tk[f]
                     try:
-                        draws.append(f.result())
+                        draws[tk].append(f.result())
                     except _Cancelled:
                         pass
                     except Exception as e:  # noqa: BLE001 — a failed draw shouldn't sink the run
-                        draws.append({"signal": None, "error": str(e)})
+                        draws[tk].append({"signal": None, "error": str(e)})
                     with lock:
-                        state["progress"]["done"] = len(draws)
-            c = _aggregate_consensus(ticker, draws, px)
-            # Concrete, position-aware order ladder from the modal signal + median
-            # target/stop — so consensus answers "buy how much, at what price".
-            if c["n"] and c.get("modal_signal") not in (None, "N/A"):
-                c["plan"] = plan_mod.build_plan(
-                    c["modal_signal"], ticker, cost, shares, {}, budget=budget, price=px,
-                    target=(c["target"] or {}).get("median"),
-                    stop=(c["stop"] or {}).get("median"))
-            state["consensus"] = c
+                        state["progress"]["tickers"][tk]["done"] = len(draws[tk])
+                        # Publish a ticker's consensus as soon as all its draws land.
+                        if len(draws[tk]) >= n and tk not in done_tickers:
+                            done_tickers.add(tk)
+                            state["consensus"].append(
+                                _finish_ticker(tk, draws[tk], prices[tk], positions[tk]))
+            # Safety net: publish any ticker left short by cancellation.
+            with lock:
+                for tk in tickers:
+                    if tk not in done_tickers and draws[tk]:
+                        done_tickers.add(tk)
+                        state["consensus"].append(
+                            _finish_ticker(tk, draws[tk], prices[tk], positions[tk]))
         except Exception as exc:  # noqa: BLE001
             state["error"] = str(exc)
         finally:

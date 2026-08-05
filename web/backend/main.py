@@ -172,15 +172,13 @@ def analyze(req: AnalyzeRequest) -> dict:
 
 @app.post("/api/consensus")
 def consensus(req: AnalyzeRequest, n: int = 5) -> dict:
-    """Start a consensus run: N independent analysis draws for the FIRST ticker,
-    aggregated into a vote split + median target/stop + a position-aware order
-    ladder. Poll /api/runs/{id}; when done the state carries a `consensus` object.
-    Tames single-run signal noise."""
-    p = next((p for p in req.positions if (p.ticker or "").strip()), None)
-    if p is None:
+    """Start a consensus run: N independent analysis draws for EVERY ticker in the
+    request, each aggregated into a vote split + median target/stop + a
+    position-aware order ladder. Poll /api/runs/{id}; when done the state carries a
+    `consensus` list (one entry per ticker). Tames single-run signal noise."""
+    if not any((p.ticker or "").strip() for p in req.positions):
         raise HTTPException(status_code=400, detail="no ticker provided")
-    return {"run_id": start_consensus(p.ticker, req.date, n, req,
-                                      cost=p.cost, shares=p.shares, budget=p.budget, price=p.price)}
+    return {"run_id": start_consensus(req, n)}
 
 
 @app.get("/api/runs/{rid}")

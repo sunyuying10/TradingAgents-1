@@ -42,7 +42,7 @@ export default function App() {
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [busyLatest, setBusyLatest] = useState(false);
-  const [consensus, setConsensus] = useState<ConsensusResult | null>(null);
+  const [consensus, setConsensus] = useState<ConsensusResult[] | null>(null);
   const [consProg, setConsProg] = useState<{ done: number; n: number } | null>(null);
   const [consN, setConsN] = useState(5);
 
@@ -159,7 +159,10 @@ export default function App() {
       for (;;) {
         if (stoppedRef.current) break;
         const st = await getRun(rid);
-        if (st.progress) setProgress({ n: st.progress.n, tickers: st.progress.tickers ?? {} });
+        // Normal runs always emit stages/status; the wider RunState type also
+        // admits consensus's {done,n} rows, so narrow it back for <Progress>.
+        if (st.progress)
+          setProgress({ n: st.progress.n, tickers: (st.progress.tickers ?? {}) as RunProgress["tickers"] });
         setResults(st.results);
         if (st.autofix) setBanner({ kind: "info", text: t.autofix(st.autofix) });
         if (st.invalid) {
@@ -180,11 +183,13 @@ export default function App() {
     }
   }
 
-  // Consensus: N independent draws for the FIRST ticker, aggregated into a vote
-  // split + median band. Tames the run-to-run signal flip-flop.
+  // Consensus: N independent draws for EVERY ticker in the list, each aggregated
+  // into a vote split + median band. Tames the run-to-run signal flip-flop.
   async function runConsensus() {
-    const first = rows.find((r) => r.ticker.trim());
-    if (!first) {
+    const positions = rows
+      .filter((r) => r.ticker.trim())
+      .map((r) => ({ ticker: r.ticker.trim().toUpperCase(), cost: r.cost, shares: r.shares, budget: r.budget, price: r.price }));
+    if (positions.length === 0) {
       setBanner({ kind: "error", text: t.needTicker });
       return;
     }
@@ -192,14 +197,11 @@ export default function App() {
     setResults([]);
     setConsensus(null);
     setRunning(true);
-    setConsProg({ done: 0, n: consN });
+    setConsProg({ done: 0, n: consN * positions.length });
     stoppedRef.current = false;
 
     const body = {
-      positions: [{
-        ticker: first.ticker.trim().toUpperCase(),
-        cost: first.cost, shares: first.shares, budget: first.budget, price: first.price,
-      }],
+      positions,
       date: settings.date,
       provider: settings.provider,
       deep_model: settings.deepModel,
@@ -219,12 +221,15 @@ export default function App() {
       for (;;) {
         if (stoppedRef.current) break;
         const st = await getRun(rid);
-        if (st.progress) setConsProg({ done: st.progress.done ?? 0, n: st.progress.n });
+        // Aggregate per-ticker draw counts into a single done/total for the bar.
+        const tks = st.progress?.tickers ?? {};
+        const done = Object.values(tks).reduce((a, v) => a + (v.done ?? 0), 0);
+        const total = Object.values(tks).reduce((a, v) => a + (v.n ?? st.progress?.n ?? 0), 0);
+        setConsProg({ done, n: total || consN * positions.length });
+        // Show each ticker's consensus as soon as the backend publishes it.
+        if (st.consensus && st.consensus.length) setConsensus(st.consensus);
         if (st.error) setBanner({ kind: "error", text: st.error });
-        if (st.done) {
-          if (st.consensus) setConsensus(st.consensus);
-          break;
-        }
+        if (st.done) break;
         await sleep(2000);
       }
     } catch (e) {
@@ -403,12 +408,18 @@ export default function App() {
           )}
           {progress && !consProg && <Progress t={t} p={progress} />}
 
-          {consensus && <Consensus t={t} c={consensus} />}
+          {consensus && (
+            <div className="space-y-4">
+              {consensus.map((c) => (
+                <Consensus key={c.ticker} t={t} c={c} />
+              ))}
+            </div>
+          )}
 
           {results.length > 0 ? (
             <Results t={t} results={results} />
           ) : (
-            !running && !consensus && <Ready t={t} />
+            !running && !(consensus && consensus.length) && <Ready t={t} />
           )}
         </div>
       </main>

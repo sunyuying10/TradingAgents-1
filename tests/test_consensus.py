@@ -49,3 +49,72 @@ class TestConsensusAggregation:
         c = _aggregate_consensus("Y", draws, price=95.0)
         assert c["votes"] == {"Hold": 2}
         assert c["target"] == {"median": 100, "lo": 100, "hi": 100, "n": 1}
+
+    def test_misparsed_target_excluded_from_band(self):
+        # A single draw misparsed a $2 target for a $328 stock — it must not drag
+        # the median band. Only the plausible targets shape the band.
+        draws = [
+            {"signal": "Overweight", "target": 2.0, "stop": 285},    # garbage
+            {"signal": "Overweight", "target": 350, "stop": 285},
+            {"signal": "Overweight", "target": 360, "stop": 288},
+        ]
+        c = _aggregate_consensus("GOOG", draws, price=328.05)
+        assert c["target"]["n"] == 2                    # the $2 draw dropped
+        assert c["target"]["median"] == 355             # median of 350, 360
+        assert c["target"]["lo"] == 350                 # not 2
+
+
+@pytest.mark.unit
+class TestConsensusFanOut:
+    """start_consensus runs every ticker in the request (not just the first row)
+    and publishes one aggregated consensus per ticker."""
+
+    def _wait(self, rid, timeout=5.0):
+        import time
+
+        from web.backend.analyze import get_run
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            st = get_run(rid)
+            if st and st.get("done"):
+                return st
+            time.sleep(0.02)
+        raise AssertionError("consensus run did not finish in time")
+
+    def test_all_rows_get_a_consensus(self, monkeypatch):
+        import web.backend.analyze as az
+        from web.backend.schemas import AnalyzeRequest, Position
+
+        # Deterministic per-ticker draw, no LLM / network.
+        by_ticker = {"AAA": "Overweight", "BBB": "Underweight", "CCC": "Hold"}
+
+        def fake_draw(ticker, date, config, cancel, price):
+            return {"signal": by_ticker[ticker], "target": 100.0, "stop": 90.0}
+
+        monkeypatch.setattr(az, "_analyze_draw", fake_draw)
+        monkeypatch.setattr(az.plan_mod, "live_price", lambda tk: 95.0)
+
+        req = AnalyzeRequest(
+            positions=[Position(ticker=t) for t in ("AAA", "BBB", "CCC")],
+            date="2026-07-23")
+        rid = az.start_consensus(req, n=3)
+        st = self._wait(rid)
+
+        cons = {c["ticker"]: c for c in st["consensus"]}
+        assert set(cons) == {"AAA", "BBB", "CCC"}                 # every row, not just AAA
+        assert all(c["n"] == 3 for c in cons.values())           # N draws each
+        assert cons["AAA"]["modal_signal"] == "Overweight"
+        assert cons["BBB"]["modal_signal"] == "Underweight"
+        assert cons["CCC"]["modal_signal"] == "Hold"
+        # Progress is tracked per ticker.
+        assert set(st["progress"]["tickers"]) == {"AAA", "BBB", "CCC"}
+        assert st["progress"]["tickers"]["AAA"]["done"] == 3
+
+    def test_empty_request_finishes_clean(self, monkeypatch):
+        import web.backend.analyze as az
+        from web.backend.schemas import AnalyzeRequest
+
+        rid = az.start_consensus(AnalyzeRequest(positions=[], date="2026-07-23"), n=3)
+        st = self._wait(rid)
+        assert st["consensus"] == []
+        assert st["error"] is None

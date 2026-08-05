@@ -102,19 +102,19 @@ export interface ConsensusResult {
 }
 
 // Snapshot returned by GET /api/runs/{id} (polling). `kind`/`consensus` are set
-// only for consensus runs; `progress` carries either per-ticker stages (normal)
-// or {done} (consensus).
+// only for consensus runs; `progress.tickers` carries per-ticker stages (normal
+// run) or per-ticker {done,n} draw counts (consensus run).
 export interface RunState {
   status: string;
   kind?: string;
   progress: {
     n: number;
-    tickers?: Record<string, { stages: string[]; status: string }>;
+    tickers?: Record<string, { stages?: string[]; status?: string; done?: number; n?: number }>;
     done?: number;
     ticker?: string;
   };
   results: TickerResult[];
-  consensus?: ConsensusResult | null;
+  consensus?: ConsensusResult[] | null;
   autofix: { from: string; to: string }[] | null;
   invalid: Resolution[] | null;
   error: string | null;
