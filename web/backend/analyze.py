@@ -327,7 +327,10 @@ def _analyze_draw(ticker: str, date: str, config: dict, cancel, price) -> dict:
         final_state.update(chunk)
     signal = ta.process_signal(final_state.get("final_trade_decision", ""))
     plan = plan_mod.build_plan(signal, ticker, None, None, final_state, price=price)
-    return {"signal": signal, "target": plan.get("target"), "stop": plan.get("stop")}
+    # Keep this draw's full report chain too: consensus attaches ONE representative
+    # draw's reports so the card can show the reasoning, not just the vote split.
+    return {"signal": signal, "target": plan.get("target"), "stop": plan.get("stop"),
+            "reports": _reports_payload(final_state)}
 
 
 def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
@@ -369,6 +372,13 @@ def _finish_ticker(ticker: str, draws: list[dict], px, pos) -> dict:
     """Fold one ticker's draws into a consensus dict + a position-aware order
     ladder (modal signal + MEDIAN target/stop, sized to the holding)."""
     c = _aggregate_consensus(ticker, draws, px)
+    # Attach ONE representative draw's full report chain (the one whose signal
+    # matches the modal, else the first with reports) so the card can show the
+    # reasoning behind the consensus — a representative single run, not a merge.
+    modal = c.get("modal_signal")
+    rep = (next((d for d in draws if d.get("signal") == modal and d.get("reports")), None)
+           or next((d for d in draws if d.get("reports")), None))
+    c["reports"] = rep.get("reports") if rep else None
     # Concrete, position-aware order ladder from the modal signal + median
     # target/stop — so consensus answers "buy how much, at what price".
     if c["n"] and c.get("modal_signal") not in (None, "N/A"):

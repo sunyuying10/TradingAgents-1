@@ -1,7 +1,7 @@
 import { Fragment, useState } from "react";
 import type { Dict } from "../lib/i18n";
 import { STAGES, STAGE_EMOJI } from "../lib/i18n";
-import type { Order, Plan, TickerResult } from "../lib/types";
+import type { Order, Plan, Reports, TickerResult } from "../lib/types";
 import { md } from "../lib/md";
 import { Card, signalStyle } from "./ui";
 
@@ -118,13 +118,13 @@ function TickerHeader({ r }: { r: TickerResult }) {
   );
 }
 
-// Action plan + collapsible full report — shared by the card view and the modal.
-function TickerDetail({ t, r }: { t: Dict; r: TickerResult }) {
+// Collapsible tabbed full-report viewer — reused by the ticker card, the modal,
+// and the consensus card (which shows one representative draw's reports).
+export function ReportViewer({ t, reports }: { t: Dict; reports: Reports }) {
   const [showReport, setShowReport] = useState(false);
   const [tab, setTab] = useState<string>("final_trade_decision");
   return (
     <>
-      <ActionPlan t={t} plan={r.plan} topBorder={false} />
       <button
         onClick={() => setShowReport((v) => !v)}
         className="mt-4 text-sm text-slate-500 hover:text-brand flex items-center gap-1"
@@ -149,9 +149,19 @@ function TickerDetail({ t, r }: { t: Dict; r: TickerResult }) {
               </button>
             ))}
           </div>
-          <Report text={(r.reports as unknown as Record<string, string>)[tab]} empty={t.empty} />
+          <Report text={(reports as unknown as Record<string, string>)[tab]} empty={t.empty} />
         </div>
       )}
+    </>
+  );
+}
+
+// Action plan + collapsible full report — shared by the card view and the modal.
+function TickerDetail({ t, r }: { t: Dict; r: TickerResult }) {
+  return (
+    <>
+      <ActionPlan t={t} plan={r.plan} topBorder={false} />
+      <ReportViewer t={t} reports={r.reports} />
     </>
   );
 }

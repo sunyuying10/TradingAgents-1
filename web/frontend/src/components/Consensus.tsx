@@ -1,5 +1,6 @@
 import type { Dict } from "../lib/i18n";
 import type { ConsensusResult } from "../lib/types";
+import { ReportViewer } from "./Results";
 
 // Colour a rating bucket: bullish green, bearish red, neutral amber.
 function toneOf(sig: string): string {
@@ -103,6 +104,8 @@ export default function Consensus({ t, c }: { t: Dict; c: ConsensusResult }) {
           </ul>
         </div>
       )}
+
+      {c.reports && <ReportViewer t={t} reports={c.reports} />}
 
       <div
         className={`mt-4 text-sm px-3 py-2 rounded-lg ${

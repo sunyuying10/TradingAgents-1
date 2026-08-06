@@ -99,6 +99,7 @@ export interface ConsensusResult {
   stop: ConsensusBand | null;
   signals: string[];
   plan?: Plan | null;   // position-aware order ladder from modal signal + median levels
+  reports?: Reports | null;   // one representative draw's full report chain (modal-matching)
 }
 
 // Snapshot returned by GET /api/runs/{id} (polling). `kind`/`consensus` are set

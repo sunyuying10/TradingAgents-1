@@ -1,1 +1,0 @@
-{"root":["./src/app.tsx","./src/main.tsx","./src/components/portfolio.tsx","./src/components/progress.tsx","./src/components/ready.tsx","./src/components/results.tsx","./src/components/sidebar.tsx","./src/components/ui.tsx","./src/lib/api.ts","./src/lib/i18n.ts","./src/lib/markets.ts","./src/lib/md.ts","./src/lib/types.ts"],"version":"5.9.3"}

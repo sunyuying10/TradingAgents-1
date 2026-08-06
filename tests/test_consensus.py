@@ -118,3 +118,40 @@ class TestConsensusFanOut:
         st = self._wait(rid)
         assert st["consensus"] == []
         assert st["error"] is None
+
+
+@pytest.mark.unit
+class TestFinishTickerReports:
+    """The consensus attaches ONE representative draw's report chain — the draw
+    whose signal matches the modal — so the card can show the reasoning."""
+
+    def test_reports_from_modal_matching_draw(self):
+        from web.backend.analyze import _finish_ticker
+
+        draws = [
+            {"signal": "Hold", "target": 100, "stop": 90, "reports": {"final_trade_decision": "HOLD-A"}},
+            {"signal": "Overweight", "target": 120, "stop": 95, "reports": {"final_trade_decision": "OW"}},
+            {"signal": "Hold", "target": 110, "stop": 92, "reports": {"final_trade_decision": "HOLD-B"}},
+        ]
+        c = _finish_ticker("NVDA", draws, 100.0, None)
+        assert c["modal_signal"] == "Hold"
+        # Reports come from a Hold draw (the modal), not the Overweight one.
+        assert c["reports"]["final_trade_decision"] in ("HOLD-A", "HOLD-B")
+
+    def test_reports_fallback_when_modal_draw_lacks_them(self):
+        from web.backend.analyze import _finish_ticker
+
+        draws = [
+            {"signal": "Hold", "target": 100, "stop": 90},                       # modal, no reports
+            {"signal": "Overweight", "target": 120, "stop": 95, "reports": {"final_trade_decision": "OW"}},
+        ]
+        c = _finish_ticker("NVDA", draws, 100.0, None)
+        # Falls back to the first draw that actually has reports.
+        assert c["reports"]["final_trade_decision"] == "OW"
+
+    def test_reports_none_when_no_draw_has_them(self):
+        from web.backend.analyze import _finish_ticker
+
+        draws = [{"signal": "Hold", "target": 100, "stop": 90}]
+        c = _finish_ticker("NVDA", draws, 100.0, None)
+        assert c["reports"] is None
