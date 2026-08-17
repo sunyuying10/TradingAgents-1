@@ -22,7 +22,11 @@ export default function Portfolio({ t, usStocks, aStocks, rows, setRows, nextId 
     setRows(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
   const del = (id: number) => setRows(rows.filter((r) => r.id !== id));
   const add = () =>
-    setRows([...rows, { id: nextId.current++, ticker: "", cost: null, shares: null, budget: null, price: null }]);
+    setRows([...rows, { id: nextId.current++, ticker: "", cost: null, shares: null, budget: null, price: null, enabled: true }]);
+  // Checked = included in run/consensus; undefined counts as checked (old rows).
+  const isOn = (r: PortfolioRow) => r.enabled !== false;
+  const allOn = rows.length > 0 && rows.every(isOn);
+  const setAll = (on: boolean) => setRows(rows.map((r) => ({ ...r, enabled: on })));
 
   return (
     <Card className="p-6">
@@ -68,6 +72,15 @@ export default function Portfolio({ t, usStocks, aStocks, rows, setRows, nextId 
         <table className="w-full text-sm">
           <thead>
             <tr className="text-left text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <th className="py-2 pr-2 w-8 font-semibold">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 accent-brand cursor-pointer"
+                  checked={allOn}
+                  onChange={(e) => setAll(e.target.checked)}
+                  title={t.colRun}
+                />
+              </th>
               <th className="py-2 pr-3 font-semibold">{t.colTicker}</th>
               <th className="py-2 px-3 font-semibold">{t.colCost}</th>
               <th className="py-2 px-3 font-semibold">{t.colShares}</th>
@@ -88,7 +101,22 @@ export default function Portfolio({ t, usStocks, aStocks, rows, setRows, nextId 
                     : `${t.oddLot}`
                   : "";
               return (
-                <tr key={r.id} className="border-t border-slate-100 dark:border-slate-800 align-top">
+                <tr
+                  key={r.id}
+                  className={
+                    "border-t border-slate-100 dark:border-slate-800 align-top " +
+                    (isOn(r) ? "" : "opacity-40")
+                  }
+                >
+                  <td className="py-2 pr-2 w-8">
+                    <input
+                      type="checkbox"
+                      className="h-4 w-4 accent-brand cursor-pointer mt-2.5"
+                      checked={isOn(r)}
+                      onChange={(e) => patch(r.id, { enabled: e.target.checked })}
+                      title={t.colRun}
+                    />
+                  </td>
                   <td className="py-2 pr-3 w-44">
                     <input
                       list="pf-tickers"

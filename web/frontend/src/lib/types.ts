@@ -18,6 +18,7 @@ export interface PortfolioRow {
   shares: number | null;
   budget: number | null;
   price: number | null;
+  enabled?: boolean;   // checked = included in run/consensus; undefined treated as checked
 }
 
 export interface Order {

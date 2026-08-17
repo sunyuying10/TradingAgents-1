@@ -32,7 +32,7 @@ export default function App() {
     } catch {
       /* ignore malformed storage */
     }
-    return [{ id: 0, ticker: "NVDA", cost: null, shares: null, budget: null, price: null }];
+    return [{ id: 0, ticker: "NVDA", cost: null, shares: null, budget: null, price: null, enabled: true }];
   });
   const nextId = useRef(rows.reduce((m, r) => Math.max(m, r.id), 0) + 1);
   const [running, setRunning] = useState(false);
@@ -80,7 +80,7 @@ export default function App() {
 
   async function loadLatest() {
     const positions = rows
-      .filter((r) => r.ticker.trim())
+      .filter((r) => r.ticker.trim() && r.enabled !== false)
       .map((r) => ({ ticker: r.ticker.trim().toUpperCase(), cost: r.cost, shares: r.shares, budget: r.budget, price: r.price }));
     if (positions.length === 0) {
       setBanner({ kind: "error", text: t.needTicker });
@@ -124,7 +124,7 @@ export default function App() {
 
   async function run() {
     const positions = rows
-      .filter((r) => r.ticker.trim())
+      .filter((r) => r.ticker.trim() && r.enabled !== false)
       .map((r) => ({ ticker: r.ticker.trim().toUpperCase(), cost: r.cost, shares: r.shares, budget: r.budget, price: r.price }));
     if (positions.length === 0) {
       setBanner({ kind: "error", text: t.needTicker });
@@ -187,7 +187,7 @@ export default function App() {
   // into a vote split + median band. Tames the run-to-run signal flip-flop.
   async function runConsensus() {
     const positions = rows
-      .filter((r) => r.ticker.trim())
+      .filter((r) => r.ticker.trim() && r.enabled !== false)
       .map((r) => ({ ticker: r.ticker.trim().toUpperCase(), cost: r.cost, shares: r.shares, budget: r.budget, price: r.price }));
     if (positions.length === 0) {
       setBanner({ kind: "error", text: t.needTicker });
