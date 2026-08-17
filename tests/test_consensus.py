@@ -93,6 +93,11 @@ class TestConsensusFanOut:
 
         monkeypatch.setattr(az, "_analyze_draw", fake_draw)
         monkeypatch.setattr(az.plan_mod, "live_price", lambda tk: 95.0)
+        # start_consensus resolves tickers (auto-suffixing bare A-share codes) the
+        # same way a normal run does — stub it out so the test stays offline/fast.
+        monkeypatch.setattr(
+            az, "resolve_all",
+            lambda tickers: [{"input": t, "ok": True, "resolved": t, "name": "", "note": ""} for t in tickers])
 
         req = AnalyzeRequest(
             positions=[Position(ticker=t) for t in ("AAA", "BBB", "CCC")],
@@ -118,6 +123,57 @@ class TestConsensusFanOut:
         st = self._wait(rid)
         assert st["consensus"] == []
         assert st["error"] is None
+
+    def test_bare_a_share_code_is_auto_suffixed(self, monkeypatch):
+        """Regression: a bare 6-digit A-share code (e.g. "688825", no .SS/.SZ)
+        must be resolved to its Yahoo symbol before draws run — otherwise yfinance
+        can't find it and every draw fails ("possibly delisted; no timezone
+        found"), surfacing as "no valid samples (all failed)" in the UI."""
+        import web.backend.analyze as az
+        from web.backend.schemas import AnalyzeRequest, Position
+
+        def fake_draw(ticker, date, config, cancel, price):
+            assert ticker == "688825.SS", f"draw ran against unresolved ticker {ticker!r}"
+            return {"signal": "Hold", "target": 100.0, "stop": 90.0}
+
+        def fake_resolve_all(tickers):
+            assert tickers == ["688825"]
+            return [{"input": "688825", "ok": True, "resolved": "688825.SS", "name": "", "note": "fixed"}]
+
+        monkeypatch.setattr(az, "_analyze_draw", fake_draw)
+        monkeypatch.setattr(az, "resolve_all", fake_resolve_all)
+        monkeypatch.setattr(az.plan_mod, "live_price", lambda tk: 95.0)
+
+        req = AnalyzeRequest(positions=[Position(ticker="688825")], date="2026-07-23")
+        rid = az.start_consensus(req, n=2)
+        st = self._wait(rid)
+
+        assert st["error"] is None
+        assert st["autofix"] == [{"from": "688825", "to": "688825.SS"}]
+        cons = {c["ticker"]: c for c in st["consensus"]}
+        assert set(cons) == {"688825.SS"}
+        assert cons["688825.SS"]["n"] == 2
+        assert set(st["progress"]["tickers"]) == {"688825.SS"}
+
+    def test_unresolvable_ticker_reports_invalid_and_stops(self, monkeypatch):
+        import web.backend.analyze as az
+        from web.backend.schemas import AnalyzeRequest, Position
+
+        def fake_resolve_all(tickers):
+            return [{"input": "BOGUS", "ok": False, "resolved": None, "name": "", "note": "missing"}]
+
+        def fail_draw(*a, **kw):
+            raise AssertionError("should not run any draws for an unresolvable ticker")
+
+        monkeypatch.setattr(az, "resolve_all", fake_resolve_all)
+        monkeypatch.setattr(az, "_analyze_draw", fail_draw)
+
+        req = AnalyzeRequest(positions=[Position(ticker="BOGUS")], date="2026-07-23")
+        rid = az.start_consensus(req, n=2)
+        st = self._wait(rid)
+
+        assert st["consensus"] == []
+        assert st["invalid"] == [{"input": "BOGUS", "ok": False, "resolved": None, "name": "", "note": "missing"}]
 
 
 @pytest.mark.unit

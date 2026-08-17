@@ -402,23 +402,49 @@ def start_consensus(req: AnalyzeRequest, n: int) -> str:
     """
     n = max(1, min(int(n), 9))  # cap draws-per-ticker to keep cost bounded
     # Dedupe by symbol (last row wins), preserving first-seen order.
-    positions: dict[str, object] = {}
+    raw_positions: dict[str, object] = {}
     for p in req.positions:
         tk = (p.ticker or "").strip().upper()
         if tk:
-            positions[tk] = p
-    tickers = list(positions.keys())
+            raw_positions[tk] = p
+    raw_tickers = list(raw_positions.keys())
     rid = uuid.uuid4().hex[:12]
     state: dict = {
         "status": "running", "kind": "consensus",
-        "progress": {"n": n, "tickers": {tk: {"done": 0, "n": n} for tk in tickers}},
-        "consensus": [], "error": None, "done": False,
+        # tickers populated once resolution finishes (below) — mirrors start_run,
+        # which also starts with an empty tickers map and fills it as work lands.
+        "progress": {"n": n, "tickers": {}},
+        "consensus": [], "autofix": None, "invalid": None, "error": None, "done": False,
         "_cancel": threading.Event(),
     }
     _RUNS[rid] = state
 
     def job() -> None:
         try:
+            positions, tickers = raw_positions, raw_tickers
+            if req.validate_tickers and tickers:
+                # Auto-suffix bare A-share codes (e.g. 688825 -> 688825.SS) same as
+                # the normal run path — otherwise yfinance can't find the bare code
+                # and every draw fails ("possibly delisted; no timezone found").
+                resolutions = resolve_all(tickers)
+                bad = [r for r in resolutions if not r["ok"]]
+                if bad:
+                    state["invalid"] = resolutions
+                    return
+                new_positions: dict[str, object] = {}
+                new_tickers = []
+                for r in resolutions:
+                    sym = r["resolved"]
+                    new_positions[sym] = positions.get(r["input"])
+                    new_tickers.append(sym)
+                positions, tickers = new_positions, new_tickers
+                fixes = [{"from": r["input"], "to": r["resolved"]} for r in resolutions if r["note"] == "fixed"]
+                if fixes:
+                    state["autofix"] = fixes
+            if not tickers:
+                return
+            state["progress"]["tickers"] = {tk: {"done": 0, "n": n} for tk in tickers}
+
             config = _build_config(req)
             cancel = state["_cancel"]
             # One shared live price per ticker (user override wins), reused by all
