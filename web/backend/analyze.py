@@ -339,17 +339,39 @@ def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
     votes = Counter(sigs)
     modal, modal_ct = (votes.most_common(1)[0] if votes else ("N/A", 0))
 
-    def _plausible(v) -> bool:
+    def _plausible(d: dict, key: str) -> bool:
         # Drop levels wildly off the price (a misparsed $2 "target" for a $328
         # stock) so one bad draw can't drag the median band to nonsense.
+        v = d.get(key)
         if v is None:
             return False
-        if price:
-            return 0.1 * price <= v <= 10 * price
+        if price and not (0.1 * price <= v <= 10 * price):
+            return False
+        # Directional sanity, matching how plan.py's order ladder actually uses
+        # these numbers: a Buy/Overweight call's target should sit above price
+        # (upside) and its stop below (protective, entry-side); a Sell/
+        # Underweight call's target AND stop should both sit below price (a
+        # downside objective, then a closer breakdown-confirmation level to
+        # trim the rest). A model sometimes writes "Stop Loss" to mean
+        # "level where my short thesis is proven wrong" (naturally above
+        # price for a bearish call) — a valid concept, just not what this
+        # app's stop field means, so treat it as unparsed rather than show a
+        # stop above the target for a Sell/Underweight row.
+        if not price:
+            return True
+        sig = (d.get("signal") or "").strip().upper()
+        bullish, bearish = sig in ("BUY", "OVERWEIGHT"), sig in ("SELL", "UNDERWEIGHT")
+        if key == "target":
+            if bullish and v <= price:
+                return False
+            if bearish and v >= price:
+                return False
+        elif key == "stop" and (bullish or bearish) and v >= price:
+            return False
         return True
 
     def band(key: str):
-        xs = sorted(d[key] for d in draws if _plausible(d.get(key)))
+        xs = sorted(d[key] for d in draws if _plausible(d, key))
         if not xs:
             return None
         return {"median": round(statistics.median(xs), 2),

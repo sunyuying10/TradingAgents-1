@@ -63,6 +63,57 @@ class TestConsensusAggregation:
         assert c["target"]["median"] == 355             # median of 350, 360
         assert c["target"]["lo"] == 350                 # not 2
 
+    def test_bearish_stop_above_price_is_dropped(self):
+        # Regression: a Sell/Underweight draw's "Stop Loss" sometimes reads as
+        # short-thesis-invalidation (above price) — a valid concept, but not
+        # what plan.py's order ladder uses "stop" for (a downside breakdown
+        # level, below price). Showing it as "止损" next to a below-price
+        # target is backwards-looking and confusing, so it must not enter the
+        # band; every draw here has stop > price, so the band should be empty
+        # rather than a misleading median.
+        draws = [
+            {"signal": "Underweight", "target": 32.45, "stop": 40.7},
+            {"signal": "Underweight", "target": 32.45, "stop": 40.5},
+            {"signal": "Underweight", "target": 32.45, "stop": 37.0},
+        ]
+        c = _aggregate_consensus("600522.SS", draws, price=35.41)
+        assert c["target"]["median"] == 32.45            # target correctly below price
+        assert c["stop"] is None                          # no plausible (below-price) stop
+
+    def test_bearish_stop_below_price_is_kept(self):
+        draws = [
+            {"signal": "Underweight", "target": 32.45, "stop": 33.0},
+            {"signal": "Underweight", "target": 32.45, "stop": 34.0},
+        ]
+        c = _aggregate_consensus("600522.SS", draws, price=35.41)
+        assert c["stop"] == {"median": 33.5, "lo": 33.0, "hi": 34.0, "n": 2}
+
+    def test_bearish_target_above_price_is_dropped(self):
+        draws = [{"signal": "Underweight", "target": 40.0, "stop": 33.0}]
+        c = _aggregate_consensus("600522.SS", draws, price=35.41)
+        assert c["target"] is None                        # an "upside target" on a Sell call is nonsense
+        assert c["stop"]["median"] == 33.0
+
+    def test_bullish_target_below_price_is_dropped(self):
+        draws = [{"signal": "Overweight", "target": 30.0, "stop": 33.0}]
+        c = _aggregate_consensus("600522.SS", draws, price=35.41)
+        assert c["target"] is None                        # a "downside target" on a Buy call is nonsense
+        assert c["stop"]["median"] == 33.0                # stop correctly sits below price — kept
+
+    def test_bullish_stop_above_price_is_dropped(self):
+        draws = [{"signal": "Overweight", "target": 40.0, "stop": 36.0}]
+        c = _aggregate_consensus("600522.SS", draws, price=35.41)
+        assert c["target"]["median"] == 40.0               # target correctly above price — kept
+        assert c["stop"] is None                            # protective stop above entry is nonsense
+
+    def test_hold_signal_target_stop_not_direction_filtered(self):
+        # A Hold call has no direction, so only the magnitude sanity check
+        # (0.1x-10x price) applies — matches the pre-existing behavior.
+        draws = [{"signal": "Hold", "target": 40.0, "stop": 40.0}]
+        c = _aggregate_consensus("600522.SS", draws, price=35.41)
+        assert c["target"]["median"] == 40.0
+        assert c["stop"]["median"] == 40.0
+
 
 @pytest.mark.unit
 class TestConsensusFanOut:
