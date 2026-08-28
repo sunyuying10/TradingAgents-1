@@ -22,9 +22,13 @@ class TestConsensusAggregation:
         assert c["votes"] == {"Hold": 3, "Overweight": 2}
         assert c["modal_signal"] == "Hold"
         assert c["agreement"] == 0.6                     # 3/5
-        assert c["target"]["median"] == 230              # sorted 225,228,230,240,245 → mid 230
-        assert c["target"]["lo"] == 225 and c["target"]["hi"] == 245
-        assert c["stop"]["median"] == 198                # sorted 195,196,198,199,200 → mid 198
+        # Modal is Hold, so the band only pools the 3 Hold draws — the 2
+        # Overweight draws' (bullish-camp) target/stop don't belong in a band
+        # meant to represent "the levels for acting on the modal signal".
+        assert c["target"]["median"] == 228              # sorted 225,228,230 → mid 228
+        assert c["target"]["lo"] == 225 and c["target"]["hi"] == 230 and c["target"]["n"] == 3
+        assert c["stop"]["median"] == 199                # sorted 198,199,200 → mid 199
+        assert c["stop"]["n"] == 3
 
     def test_failed_draws_are_excluded_not_fatal(self):
         draws = [
@@ -113,6 +117,27 @@ class TestConsensusAggregation:
         c = _aggregate_consensus("600522.SS", draws, price=35.41)
         assert c["target"]["median"] == 40.0
         assert c["stop"]["median"] == 40.0
+
+    def test_off_camp_draw_does_not_leak_into_modal_band(self):
+        # Regression (real NVDA run): 3 Overweight + 1 Hold + 1 Underweight.
+        # The lone Hold draw's stop (279, above price) is direction-unfiltered
+        # on its own, but it must not leak into the Overweight-modal band —
+        # otherwise the displayed range spans across the current price
+        # ($208.16-$279 straddling $227.98), which looks like "the stop is
+        # above the target" even though the two numbers are from unrelated,
+        # non-comparable calls.
+        draws = [
+            {"signal": "Overweight", "target": None, "stop": 208.16},
+            {"signal": "Hold", "target": None, "stop": 279.0},
+            {"signal": "Underweight", "target": None, "stop": 220.0},
+            {"signal": "Overweight", "target": None, "stop": 212.0},
+            {"signal": "Overweight", "target": None, "stop": 215.0},
+        ]
+        c = _aggregate_consensus("NVDA", draws, price=227.98)
+        assert c["modal_signal"] == "Overweight"
+        # Only the 3 Overweight (bull-camp) draws' stops count — Hold's 279
+        # and Underweight's 220 (bear camp, different direction) are excluded.
+        assert c["stop"] == {"median": 212.0, "lo": 208.16, "hi": 215.0, "n": 3}
 
 
 @pytest.mark.unit

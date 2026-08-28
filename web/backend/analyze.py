@@ -333,11 +333,23 @@ def _analyze_draw(ticker: str, date: str, config: dict, cancel, price) -> dict:
             "reports": _reports_payload(final_state)}
 
 
+def _camp(sig) -> str:
+    """Bucket a signal into a direction camp: "bull" (Buy/Overweight), "bear"
+    (Sell/Underweight), or "neutral" (Hold/None/anything else)."""
+    s = (sig or "").strip().upper()
+    if s in ("BUY", "OVERWEIGHT"):
+        return "bull"
+    if s in ("SELL", "UNDERWEIGHT"):
+        return "bear"
+    return "neutral"
+
+
 def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
     """Fold N draws into a vote split + median/lo/hi bands for target and stop."""
     sigs = [d["signal"] for d in draws if d.get("signal")]
     votes = Counter(sigs)
     modal, modal_ct = (votes.most_common(1)[0] if votes else ("N/A", 0))
+    modal_camp = _camp(modal)
 
     def _plausible(d: dict, key: str) -> bool:
         # Drop levels wildly off the price (a misparsed $2 "target" for a $328
@@ -359,19 +371,25 @@ def _aggregate_consensus(ticker: str, draws: list[dict], price) -> dict:
         # stop above the target for a Sell/Underweight row.
         if not price:
             return True
-        sig = (d.get("signal") or "").strip().upper()
-        bullish, bearish = sig in ("BUY", "OVERWEIGHT"), sig in ("SELL", "UNDERWEIGHT")
+        camp = _camp(d.get("signal"))
         if key == "target":
-            if bullish and v <= price:
+            if camp == "bull" and v <= price:
                 return False
-            if bearish and v >= price:
+            if camp == "bear" and v >= price:
                 return False
-        elif key == "stop" and (bullish or bearish) and v >= price:
+        elif key == "stop" and camp in ("bull", "bear") and v >= price:
             return False
         return True
 
     def band(key: str):
-        xs = sorted(d[key] for d in draws if _plausible(d, key))
+        # Only pool a draw's target/stop if its OWN signal is in the same
+        # direction camp as the modal signal — otherwise a lone Hold draw's
+        # (direction-unfiltered) stop can leak into an Overweight-modal band
+        # and drag the range across the current price, which reads as "the
+        # stop is above the target" even though the two numbers come from
+        # unrelated calls. A band represents "the levels for acting on the
+        # modal signal", not "whatever any draw happened to mention".
+        xs = sorted(d[key] for d in draws if _camp(d.get("signal")) == modal_camp and _plausible(d, key))
         if not xs:
             return None
         return {"median": round(statistics.median(xs), 2),
